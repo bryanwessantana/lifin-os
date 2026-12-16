@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+/playwright-report
+/test-results
 
 # next.js
 /.next/
@@ -30,8 +32,15 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (keep .env.example tracked)
 .env*
+!.env.example
+
+# personal spreadsheets & local backups
+*.xlsx
+*.xls
+*.csv
+*backup*.json
 
 # vercel
 .vercel
