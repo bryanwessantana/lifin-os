@@ -143,14 +143,27 @@ export function getAuthCallbackPath(provider: AuthProviderId): string {
 export function buildSignInUrl(
   provider: AuthProviderId,
   scopeIds: string[],
-  params: { clientId: string; redirectUri: string; state: string; codeChallenge?: string; nonce?: string },
+  params: {
+    clientId: string;
+    redirectUri: string;
+    state: string;
+    codeChallenge?: string;
+    nonce?: string;
+    tenantId?: string;
+  },
 ): string {
   const def = AUTH_PROVIDERS[provider];
   const scopes = def.scopes
     .filter((s) => s.required || scopeIds.includes(s.id))
     .flatMap((s) => s.providerScopes);
 
-  const url = new URL(def.authorizeUrl);
+  let authorizeBase = def.authorizeUrl;
+  if (provider === 'microsoft' && params.tenantId) {
+    const safeTenant = params.tenantId.trim().replace(/[^a-zA-Z0-9.-]/g, '') || 'common';
+    authorizeBase = `https://login.microsoftonline.com/${encodeURIComponent(safeTenant)}/oauth2/v2.0/authorize`;
+  }
+
+  const url = new URL(authorizeBase);
   url.searchParams.set('client_id', params.clientId);
   url.searchParams.set('redirect_uri', params.redirectUri);
   url.searchParams.set('response_type', 'code');
@@ -303,5 +316,9 @@ export function sanitizeAuthSession(raw: unknown): AuthSession {
 export function describeSession(session: AuthSession): string {
   if (!session.isAuthenticated) return 'Desconectado';
   if (session.mode === 'demo') return 'Modo local / demo';
-  return `${AUTH_PROVIDERS[session.provider ?? 'google'].name} · ${session.email}`;
+  const providerName = AUTH_PROVIDERS[session.provider ?? 'google'].name;
+  if (session.simulated === false) {
+    return `${providerName} · Neon Sync`;
+  }
+  return `${providerName} · ${session.email}`;
 }

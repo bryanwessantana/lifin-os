@@ -1,7 +1,9 @@
 'use client';
 
-import { formatBRL, formatPercent } from '@/lib/format';
+import { BarChart3 } from 'lucide-react';
 import type { AnnualMonthPoint } from '@/lib/calculations';
+import { formatBRL, formatPercent } from '@/lib/format';
+import { DEFAULT_SERIES_COLORS, type DashboardSeriesColors } from '@/types/dashboard';
 import type { MonthKey } from '@/types/finance';
 
 export interface ChartDatum {
@@ -17,11 +19,7 @@ interface DonutChartProps {
   centerValue: string;
 }
 
-export function DonutChart({
-  items,
-  centerLabel,
-  centerValue,
-}: DonutChartProps) {
+export function DonutChart({ items, centerLabel, centerValue }: DonutChartProps) {
   const total = items.reduce((sum, item) => sum + Math.max(0, item.value), 0);
   const radius = 56;
   const strokeWidth = 18;
@@ -66,7 +64,7 @@ export function DonutChart({
               );
             })}
         </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3">
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
           <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
             {centerLabel}
           </span>
@@ -76,28 +74,130 @@ export function DonutChart({
         </div>
       </div>
 
-      <div className="w-full flex-1 space-y-2">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-center justify-between gap-2 text-xs"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                style={{ backgroundColor: item.color }}
-              />
-              <span className="truncate text-[var(--text-secondary)]">{item.label}</span>
-            </div>
-            <div className="shrink-0 font-mono text-[var(--text-primary)]">
-              {formatBRL(item.value)}{' '}
-              <span className="text-[10px] text-[var(--text-muted)]">
-                ({formatPercent(item.percent)})
-              </span>
-            </div>
-          </div>
-        ))}
+      <ChartLegendList items={items} />
+    </div>
+  );
+}
+
+export function PieChart({ items }: { items: ChartDatum[] }) {
+  const total = items.reduce((sum, item) => sum + Math.max(0, item.value), 0);
+  const radius = 34;
+  const strokeWidth = 68;
+  const circumference = 2 * Math.PI * radius;
+
+  let cumulativeOffset = 0;
+
+  return (
+    <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+      <div className="relative h-40 w-40 shrink-0">
+        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+          <circle
+            cx="80"
+            cy="80"
+            r={radius}
+            fill="none"
+            stroke="var(--bg-subtle)"
+            strokeWidth={strokeWidth}
+          />
+          {total > 0 &&
+            items.map((item) => {
+              const fraction = Math.max(0, item.value) / total;
+              const dashLength = fraction * circumference;
+              const offset = cumulativeOffset;
+              cumulativeOffset += dashLength;
+              if (dashLength <= 0) return null;
+
+              return (
+                <circle
+                  key={item.label}
+                  cx="80"
+                  cy="80"
+                  r={radius}
+                  fill="none"
+                  stroke={item.color}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={`${dashLength} ${circumference - dashLength}`}
+                  strokeDashoffset={-offset}
+                  strokeLinecap="butt"
+                />
+              );
+            })}
+        </svg>
       </div>
+
+      <ChartLegendList items={items} />
+    </div>
+  );
+}
+
+export function RadialChart({ items }: { items: ChartDatum[] }) {
+  const top = items.slice(0, 5);
+  const maxRadius = 66;
+  const step = top.length > 1 ? Math.min(13, Math.floor(46 / top.length)) : 14;
+  const strokeWidth = Math.max(6, step - 4);
+
+  return (
+    <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+      <div className="relative h-40 w-40 shrink-0">
+        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+          {top.map((item, idx) => {
+            const r = Math.max(16, maxRadius - idx * step);
+            const c = 2 * Math.PI * r;
+            const pct = Math.min(100, Math.max(0, item.percent));
+            const dash = (pct / 100) * c;
+            return (
+              <g key={item.label}>
+                <circle
+                  cx="80"
+                  cy="80"
+                  r={r}
+                  fill="none"
+                  stroke="var(--bg-subtle)"
+                  strokeWidth={strokeWidth}
+                />
+                {dash > 0 && (
+                  <circle
+                    cx="80"
+                    cy="80"
+                    r={r}
+                    fill="none"
+                    stroke={item.color}
+                    strokeWidth={strokeWidth}
+                    strokeDasharray={`${dash} ${c - dash}`}
+                    strokeLinecap="round"
+                  />
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      <ChartLegendList items={items} />
+    </div>
+  );
+}
+
+function ChartLegendList({ items }: { items: ChartDatum[] }) {
+  return (
+    <div className="w-full flex-1 space-y-2">
+      {items.map((item) => (
+        <div key={item.label} className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: item.color }}
+            />
+            <span className="truncate text-[var(--text-secondary)]">{item.label}</span>
+          </div>
+          <div className="shrink-0 font-mono text-[var(--text-primary)] tabular-nums">
+            {formatBRL(item.value)}{' '}
+            <span className="text-[10px] text-[var(--text-muted)]">
+              ({formatPercent(item.percent)})
+            </span>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -115,7 +215,7 @@ export function HorizontalBarChart({ items }: { items: ChartDatum[] }) {
               <span className="truncate font-medium text-[var(--text-primary)]">
                 {item.label}
               </span>
-              <span className="shrink-0 font-mono text-[var(--text-secondary)]">
+              <span className="shrink-0 font-mono text-[var(--text-secondary)] tabular-nums">
                 {formatBRL(item.value)}{' '}
                 <span className="text-[10px] text-[var(--text-muted)]">
                   ({formatPercent(item.percent)})
@@ -148,7 +248,7 @@ export function ColumnChart({ items }: { items: ChartDatum[] }) {
         return (
           <div
             key={item.label}
-            className="group flex flex-1 flex-col items-center gap-1.5 min-w-0"
+            className="group flex min-w-0 flex-1 flex-col items-center gap-1.5"
           >
             <span className="font-mono text-[10px] text-[var(--text-muted)] group-hover:text-[var(--text-primary)]">
               {formatPercent(item.percent)}
@@ -175,8 +275,9 @@ export function ColumnChart({ items }: { items: ChartDatum[] }) {
 
 interface AnnualMultiChartProps {
   points: AnnualMonthPoint[];
-  chartType: 'line' | 'column';
+  chartType: 'line' | 'column' | 'area';
   selectedMonthKey: MonthKey;
+  seriesColors?: Partial<DashboardSeriesColors>;
   onSelectMonth?: (monthKey: MonthKey) => void;
 }
 
@@ -184,8 +285,38 @@ export function AnnualMultiChart({
   points,
   chartType,
   selectedMonthKey,
+  seriesColors,
   onSelectMonth,
 }: AnnualMultiChartProps) {
+  const colors: DashboardSeriesColors = {
+    incomes: seriesColors?.incomes || DEFAULT_SERIES_COLORS.incomes,
+    expenses: seriesColors?.expenses || DEFAULT_SERIES_COLORS.expenses,
+    surplus: seriesColors?.surplus || DEFAULT_SERIES_COLORS.surplus,
+  };
+
+  const hasAnyData = points.some(
+    (p) => p.incomes !== 0 || p.expenses !== 0 || p.surplus !== 0,
+  );
+
+  if (!hasAnyData) {
+    return (
+      <div className="space-y-3">
+        <div className="flex min-h-[192px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 px-4 py-8 text-center">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+            <BarChart3 className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <p className="text-sm font-medium text-[var(--text-primary)]">
+            Nenhum lançamento registrado neste ano
+          </p>
+          <p className="max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
+            Adicione entradas ou saídas em qualquer mês para acompanhar a evolução anual.
+          </p>
+        </div>
+        <AnnualLegend colors={colors} />
+      </div>
+    );
+  }
+
   const allValues = points.flatMap((p) => [p.incomes, p.expenses, p.surplus, 0]);
   const maxVal = Math.max(...allValues, 1000);
   const minVal = Math.min(...allValues, 0);
@@ -212,32 +343,33 @@ export function AnnualMultiChart({
                   key={pt.monthKey}
                   type="button"
                   onClick={() => onSelectMonth?.(pt.monthKey)}
-                  className={`group flex flex-1 flex-col items-center gap-1.5 rounded-lg p-1.5 transition-colors ${
+                  className={`group flex flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-xl p-1.5 transition-colors ${
                     isSelected
-                      ? 'bg-cyan-500/10 ring-1 ring-cyan-500/40'
-                      : 'hover:bg-slate-800/40'
+                      ? 'bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]'
+                      : 'hover:bg-[var(--bg-elevated)]/70'
                   }`}
                   title={`${pt.shortLabel}: Entradas ${formatBRL(pt.incomes)} | Saídas ${formatBRL(pt.expenses)} | Sobra ${formatBRL(pt.surplus)}`}
                 >
                   <div className="flex h-40 w-full items-end justify-center gap-1">
                     <div
-                      className="w-2.5 rounded-t bg-emerald-400/90 transition-all"
-                      style={{ height: `${incH}%` }}
+                      className="w-2.5 rounded-t transition-all"
+                      style={{ height: `${incH}%`, backgroundColor: colors.incomes }}
                     />
                     <div
-                      className="w-2.5 rounded-t bg-rose-400/90 transition-all"
-                      style={{ height: `${expH}%` }}
+                      className="w-2.5 rounded-t transition-all"
+                      style={{ height: `${expH}%`, backgroundColor: colors.expenses }}
                     />
                     <div
-                      className={`w-2.5 rounded-t transition-all ${
-                        pt.surplus >= 0 ? 'bg-cyan-400' : 'bg-amber-400'
-                      }`}
-                      style={{ height: `${surH}%` }}
+                      className="w-2.5 rounded-t transition-all"
+                      style={{
+                        height: `${surH}%`,
+                        backgroundColor: pt.surplus >= 0 ? colors.surplus : '#f59e0b',
+                      }}
                     />
                   </div>
                   <span
                     className={`text-[11px] font-medium ${
-                      isSelected ? 'text-cyan-700 dark:text-cyan-300' : 'text-[var(--text-secondary)]'
+                      isSelected ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {pt.shortLabel}
@@ -248,12 +380,12 @@ export function AnnualMultiChart({
           </div>
         </div>
 
-        <AnnualLegend />
+        <AnnualLegend colors={colors} />
       </div>
     );
   }
 
-  // Line chart (SVG)
+  // Line or Area chart (SVG)
   const width = 760;
   const height = 220;
   const padX = 28;
@@ -263,33 +395,39 @@ export function AnnualMultiChart({
 
   const getX = (index: number) =>
     padX + (index / Math.max(1, points.length - 1)) * innerW;
-  const getY = (val: number) =>
-    padY + ((maxVal - val) / range) * innerH;
+  const getY = (val: number) => padY + ((maxVal - val) / range) * innerH;
+  const zeroY = getY(0);
 
   const buildPolyline = (values: number[]) =>
     values.map((v, idx) => `${getX(idx)},${getY(v)}`).join(' ');
 
-  const zeroY = getY(0);
+  const buildAreaPath = (values: number[]) => {
+    if (values.length === 0) return '';
+    const lineCoords = values.map((v, idx) => `${getX(idx)},${getY(v)}`).join(' L ');
+    const lastX = getX(values.length - 1);
+    const firstX = getX(0);
+    return `M ${firstX},${zeroY} L ${lineCoords} L ${lastX},${zeroY} Z`;
+  };
+
+  const incomesVals = points.map((p) => p.incomes);
+  const expensesVals = points.map((p) => p.expenses);
+  const surplusVals = points.map((p) => p.surplus);
+  const isArea = chartType === 'area';
 
   return (
     <div className="space-y-3">
       <div className="overflow-x-auto">
-        <svg
-          viewBox={`0 0 ${width} ${height + 24}`}
-          className="h-60 w-full min-w-[600px]"
-        >
-          {/* Baseline 0 */}
+        <svg viewBox={`0 0 ${width} ${height + 24}`} className="h-60 w-full min-w-[600px]">
           <line
             x1={padX}
             y1={zeroY}
             x2={width - padX}
             y2={zeroY}
-            stroke="#334155"
+            stroke="var(--border-strong)"
             strokeDasharray="4 4"
             strokeWidth="1"
           />
 
-          {/* Grid lines */}
           {[0.25, 0.5, 0.75].map((ratio) => {
             const y = padY + ratio * innerH;
             return (
@@ -299,36 +437,42 @@ export function AnnualMultiChart({
                 y1={y}
                 x2={width - padX}
                 y2={y}
-                stroke="#1e293b"
+                stroke="var(--border-subtle)"
                 strokeWidth="1"
               />
             );
           })}
 
-          {/* Linhas: Entradas, Saídas, Sobra */}
+          {isArea && (
+            <>
+              <path d={buildAreaPath(incomesVals)} fill={colors.incomes} fillOpacity="0.14" />
+              <path d={buildAreaPath(expensesVals)} fill={colors.expenses} fillOpacity="0.12" />
+              <path d={buildAreaPath(surplusVals)} fill={colors.surplus} fillOpacity="0.16" />
+            </>
+          )}
+
           <polyline
             fill="none"
-            stroke="#34d399"
+            stroke={colors.incomes}
             strokeWidth="2.5"
             strokeLinejoin="round"
-            points={buildPolyline(points.map((p) => p.incomes))}
+            points={buildPolyline(incomesVals)}
           />
           <polyline
             fill="none"
-            stroke="#fb7185"
+            stroke={colors.expenses}
             strokeWidth="2.5"
             strokeLinejoin="round"
-            points={buildPolyline(points.map((p) => p.expenses))}
+            points={buildPolyline(expensesVals)}
           />
           <polyline
             fill="none"
-            stroke="#22d3ee"
+            stroke={colors.surplus}
             strokeWidth="2.5"
             strokeLinejoin="round"
-            points={buildPolyline(points.map((p) => p.surplus))}
+            points={buildPolyline(surplusVals)}
           />
 
-          {/* Pontos + Labels */}
           {points.map((pt, idx) => {
             const x = getX(idx);
             const isSelected = pt.monthKey === selectedMonthKey;
@@ -345,36 +489,28 @@ export function AnnualMultiChart({
                     y1={padY}
                     x2={x}
                     y2={height - padY}
-                    stroke="#22d3ee"
+                    stroke={colors.surplus}
                     strokeOpacity="0.35"
                     strokeWidth="1.5"
                   />
                 )}
-                <circle
-                  cx={x}
-                  cy={getY(pt.incomes)}
-                  r={isSelected ? 5 : 3.5}
-                  fill="#34d399"
-                />
+                <circle cx={x} cy={getY(pt.incomes)} r={isSelected ? 5 : 3.5} fill={colors.incomes} />
                 <circle
                   cx={x}
                   cy={getY(pt.expenses)}
                   r={isSelected ? 5 : 3.5}
-                  fill="#fb7185"
+                  fill={colors.expenses}
                 />
-                <circle
-                  cx={x}
-                  cy={getY(pt.surplus)}
-                  r={isSelected ? 5 : 3.5}
-                  fill="#22d3ee"
-                />
+                <circle cx={x} cy={getY(pt.surplus)} r={isSelected ? 5 : 3.5} fill={colors.surplus} />
                 <text
                   x={x}
                   y={height + 14}
                   textAnchor="middle"
-                  className={`text-[11px] ${
-                    isSelected ? 'fill-cyan-300 font-semibold' : 'fill-slate-400'
-                  }`}
+                  className={
+                    isSelected
+                      ? 'fill-[var(--text-primary)] text-[11px] font-semibold'
+                      : 'fill-[var(--text-muted)] text-[11px]'
+                  }
                 >
                   {pt.shortLabel}
                 </text>
@@ -384,24 +520,24 @@ export function AnnualMultiChart({
         </svg>
       </div>
 
-      <AnnualLegend />
+      <AnnualLegend colors={colors} />
     </div>
   );
 }
 
-function AnnualLegend() {
+function AnnualLegend({ colors }: { colors: DashboardSeriesColors }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-4 text-xs text-[var(--text-secondary)]">
       <span className="inline-flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400" />
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.incomes }} />
         Entradas
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-sm bg-rose-400" />
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.expenses }} />
         Saídas
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.surplus }} />
         Sobra
       </span>
     </div>

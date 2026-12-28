@@ -1,6 +1,9 @@
 'use client';
 
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { getAvailableYears } from '@/lib/dateUtils';
 import type { MonthKey, MonthString } from '@/types/finance';
@@ -48,6 +51,7 @@ export function MonthSelector({
     accountProfile,
     selectedMonthKey: ctxMonthKey,
     setSelectedMonthKey: ctxSetMonthKey,
+    isHydrated,
   } = useLifeOs();
 
   const selectedMonthKey = propMonthKey ?? ctxMonthKey;
@@ -58,8 +62,24 @@ export function MonthSelector({
     MonthString,
   ];
   const displayYear = Number(selectedYearStr) || year || financeData.year;
+
+  // Evita `new Date()` durante SSR para manter hidratação 100% determinística
+  const deterministicYears = Array.from(
+    new Set([
+      financeData.year,
+      displayYear,
+      displayYear + 1,
+      ...Object.keys(financeData.months)
+        .map((k) => Number(k.split('-')[0]))
+        .filter((y) => Number.isFinite(y) && y > 1990),
+    ]),
+  ).sort((a, b) => a - b);
+
   const yearsList =
-    availableYears ?? getAvailableYears(financeData, accountProfile.timezone);
+    availableYears ??
+    (isHydrated
+      ? getAvailableYears(financeData, accountProfile.timezone)
+      : deterministicYears);
 
   const currentIndex = MONTHS.findIndex((m) => m.code === currentMonthCode);
   const currentMonthObj = MONTHS[currentIndex] ?? MONTHS[0];
@@ -96,35 +116,38 @@ export function MonthSelector({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-[var(--shadow-card)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
             {title ?? `${currentMonthObj.name} ${displayYear}`}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Selecionar ano"
-            value={displayYear}
-            onChange={(e) => handleYearChange(Number(e.target.value))}
-            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] focus:border-cyan-500 focus:outline-none"
-          >
-            {yearsList.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+          <div className="w-[5.5rem] shrink-0 sm:w-24">
+            <Select
+              aria-label="Selecionar ano"
+              selectSize="sm"
+              value={displayYear}
+              onChange={(e) => handleYearChange(Number(e.target.value))}
+              className="h-10 font-mono font-medium sm:h-9"
+            >
+              {yearsList.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </Select>
+          </div>
 
-          <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5">
+          <div className="flex h-10 flex-1 items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 sm:h-9 sm:flex-none">
             <button
               type="button"
               onClick={handlePrev}
               aria-label="Mês anterior"
-              className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7"
             >
-              ←
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
 
             <select
@@ -133,7 +156,7 @@ export function MonthSelector({
               onChange={(e) =>
                 onSelectMonth(`${displayYear}-${e.target.value as MonthString}`)
               }
-              className="bg-transparent px-2 py-1 text-xs font-semibold text-[var(--text-primary)] focus:outline-none"
+              className="min-w-0 flex-1 cursor-pointer bg-transparent px-2 py-1 text-center text-xs font-medium text-[var(--text-primary)] focus:outline-none sm:flex-none sm:px-2.5 sm:text-left"
             >
               {MONTHS.map((m) => (
                 <option
@@ -150,23 +173,25 @@ export function MonthSelector({
               type="button"
               onClick={handleNext}
               aria-label="Próximo mês"
-              className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7"
             >
-              →
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
           {actions}
 
           {onResetData && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={onResetData}
               title="Restaurar dados iniciais"
-              className="rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-amber-600 dark:hover:text-amber-300"
+              className="h-10 sm:h-9"
+              icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              Restaurar
-            </button>
+              <span className="hidden sm:inline">Restaurar</span>
+            </Button>
           )}
         </div>
       </div>

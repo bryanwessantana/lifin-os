@@ -4,7 +4,11 @@ import { BookmarkPlus, Check, LayoutTemplate, X } from 'lucide-react';
 import { useState } from 'react';
 import { RoutineMetricsPanel } from '@/components/metrics/RouteMetrics';
 import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
 import { PageContainer } from '@/components/ui/PageContainer';
+import { RoutinePageSkeleton } from '@/components/ui/PageSkeletons';
+import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { calculateWeeklyRoutineMetrics } from '@/lib/calculations';
 import { DailyHabitsSection } from './DailyHabitsSection';
@@ -15,7 +19,9 @@ import { WeeklyTasksSection } from './WeeklyTasksSection';
 
 export function RoutineDashboard() {
   const {
+    isHydrated,
     routineData,
+    performancePrefs,
     weekStartDate,
     setWeekStartDate,
     weekTemplates,
@@ -45,9 +51,17 @@ export function RoutineDashboard() {
   const [newTemplateName, setNewTemplateName] = useState('');
   const [isSavingTemplate, setIsSavingTemplate] = useState(false);
 
+  if (!isHydrated) {
+    return <RoutinePageSkeleton />;
+  }
+
   const metrics = calculateWeeklyRoutineMetrics(
     routineData.weeklyTasks,
     routineData.dailyTasks,
+    {
+      weekly: performancePrefs.weeklyWeight,
+      daily: performancePrefs.dailyWeight,
+    },
   );
 
   const handleSaveTemplate = (e: React.FormEvent) => {
@@ -71,51 +85,71 @@ export function RoutineDashboard() {
       <RoutineMetricsPanel />
 
       {/* Barra de Templates de Semana */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <LayoutTemplate className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+      <Card className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+            <LayoutTemplate className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
             Template de semana
           </span>
-          <select
-            aria-label="Selecionar template de semana"
-            value={selectedTemplateId}
-            onChange={(e) => setSelectedTemplateId(e.target.value)}
-            className="h-8 min-w-0 max-w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)] focus:border-emerald-500 focus:outline-none"
+          <div className="w-full sm:w-52">
+            <Select
+              aria-label="Selecionar template de semana"
+              selectSize="sm"
+              value={selectedTemplateId}
+              onChange={(e) => setSelectedTemplateId(e.target.value)}
+            >
+              {weekTemplates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full sm:w-auto"
+            onClick={() => applyWeekTemplate(selectedTemplateId)}
+            icon={<Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
           >
-            {weekTemplates.map((tpl) => (
-              <option key={tpl.id} value={tpl.id}>
-                {tpl.name}
-              </option>
-            ))}
-          </select>
-          <Button variant="secondary" size="sm" onClick={() => applyWeekTemplate(selectedTemplateId)} icon={<Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}>
             Aplicar na semana
           </Button>
         </div>
 
         {isSavingTemplate ? (
           <form onSubmit={handleSaveTemplate} className="flex flex-wrap items-center gap-2">
-            <input
+            <Input
+              inputSize="sm"
               type="text"
               required
               autoFocus
               value={newTemplateName}
               onChange={(e) => setNewTemplateName(e.target.value)}
               placeholder="Nome do template…"
-              className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)] focus:border-emerald-500 focus:outline-none sm:w-48 sm:flex-none"
+              className="w-full sm:w-48"
             />
-            <Button type="submit" variant="success" size="sm" icon={<Check className="h-4 w-4" />}>
+            <Button type="submit" variant="success" size="sm" icon={<Check className="h-3.5 w-3.5" />}>
               Salvar
             </Button>
-            <Button variant="ghost" size="icon-sm" aria-label="Cancelar" onClick={() => setIsSavingTemplate(false)} icon={<X className="h-4 w-4" />} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Cancelar"
+              onClick={() => setIsSavingTemplate(false)}
+              icon={<X className="h-3.5 w-3.5" />}
+            />
           </form>
         ) : (
-          <Button variant="outline" size="sm" onClick={() => setIsSavingTemplate(true)} icon={<BookmarkPlus className="h-4 w-4" />}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsSavingTemplate(true)}
+            icon={<BookmarkPlus className="h-3.5 w-3.5" />}
+          >
             Salvar semana como template
           </Button>
         )}
-      </section>
+      </Card>
 
       <WeeklyTasksSection
         tasks={routineData.weeklyTasks}

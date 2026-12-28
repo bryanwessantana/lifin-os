@@ -28,7 +28,7 @@ import {
 } from '@/lib/months';
 import type { MonthKey } from '@/types/finance';
 
-const MONTH_ROUTES = ['/', '/financeiro', '/performance'];
+const MONTH_ROUTES = ['/home', '/finances', '/performance'];
 
 export function PlanMonthDialog() {
   const { planMonthTarget, entitlements, closePlanMonth } = useLifeOs();
@@ -102,7 +102,7 @@ function PlanMonthDialogContent({ initialTarget }: { initialTarget: MonthKey }) 
   const confirm = () => {
     planFutureMonth(target, { mode, templateId: mode === 'template' ? templateId : undefined, replaceExisting });
     closePlanMonth();
-    if (!MONTH_ROUTES.includes(pathname)) router.push('/financeiro');
+    if (!MONTH_ROUTES.includes(pathname)) router.push('/finances');
   };
 
   const balance = preview.totalIncomes - preview.totalExpenses;

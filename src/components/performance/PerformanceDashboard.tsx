@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react';
 import { MonthSelector } from '@/components/finance/MonthSelector';
 import { PerformanceMetricsPanel } from '@/components/metrics/RouteMetrics';
 import { PageContainer } from '@/components/ui/PageContainer';
+import { PerformancePageSkeleton } from '@/components/ui/PageSkeletons';
 import { useLifeOs } from '@/context/LifeOsContext';
 import {
   calculateConsolidatedFinancialGoals,
@@ -17,6 +18,7 @@ import { RoutineAdherenceCard } from './RoutineAdherenceCard';
 
 export function PerformanceDashboard() {
   const {
+    isHydrated,
     financeData,
     routineData,
     performancePrefs,
@@ -25,6 +27,10 @@ export function PerformanceDashboard() {
     resetFinance,
     resetPerformance,
   } = useLifeOs();
+
+  if (!isHydrated) {
+    return <PerformancePageSkeleton />;
+  }
 
   const handleResetAll = () => {
     resetFinance();

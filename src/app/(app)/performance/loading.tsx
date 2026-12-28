@@ -1,5 +1,5 @@
-import { PageSkeleton } from '@/components/ui/PageSkeleton';
+import { PerformancePageSkeleton } from '@/components/ui/PageSkeletons';
 
-export default function PerformanceLoading() {
-  return <PageSkeleton />;
+export default function Loading() {
+  return <PerformancePageSkeleton />;
 }

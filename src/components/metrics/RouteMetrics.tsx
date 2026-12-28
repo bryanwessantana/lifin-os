@@ -20,14 +20,26 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { usePathname } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
 import { MetricsPanel, StatTile } from '@/components/ui/StatTile';
 import { useLifeOs } from '@/context/LifeOsContext';
+import type { SafeIntegrationConnectionDto } from '@/lib/server/integrationsHelper';
 import {
   calculateConsolidatedFinancialGoals,
+  calculateGoalsMonthAndTotal,
+  calculateMonthComparison,
+  calculatePaymentMethodBreakdown,
   calculatePeriodAdherenceSnapshots,
+  getPreviousMonthKey,
 } from '@/lib/calculations';
-import { formatBRL, formatDateTimeBR, formatNumberBR, formatPercent } from '@/lib/format';
+import {
+  formatBRL,
+  formatDateTimeBR,
+  formatNumberBR,
+  formatPercent,
+  formatSignedBRL,
+} from '@/lib/format';
 import {
   calculateFinanceRouteMetrics,
   calculatePerformanceRouteMetrics,
@@ -49,96 +61,213 @@ export function OverviewMetricsPanel() {
   const { financeData, routineData, selectedMonthKey, performancePrefs, entitlements } = useLifeOs();
   const showFinance = entitlements.can('finance');
   const showRoutine = entitlements.can('routine');
+  const showGoals = showFinance && entitlements.can('goals');
   const record = getMonthRecord(financeData, selectedMonthKey);
+  const prevKey = getPreviousMonthKey(selectedMonthKey);
+  const previousRecord = financeData.months[prevKey] ?? null;
+  const comparison = calculateMonthComparison(record, previousRecord);
   const fin = calculateFinanceRouteMetrics(record);
+  const goalsSummary = calculateGoalsMonthAndTotal(financeData.goals, selectedMonthKey);
   const adherence = calculatePeriodAdherenceSnapshots(routineData, {
     weekly: performancePrefs.weeklyWeight,
     daily: performancePrefs.dailyWeight,
   });
-  const goals = calculateConsolidatedFinancialGoals(financeData.goals, record, performancePrefs.monthlySavingsTarget);
+  const goals = calculateConsolidatedFinancialGoals(
+    financeData.goals,
+    record,
+    performancePrefs.monthlySavingsTarget,
+  );
   const plannedAhead = (Object.keys(financeData.months) as MonthKey[]).filter(
     (k) => compareMonthKeys(k, selectedMonthKey) > 0 && getMonthDataStatus(financeData, k) !== 'empty',
   ).length;
 
+  if (!showFinance) {
+    return (
+      <MetricsPanel title="Panorama do mês" description={record.label} icon={<Gauge />}>
+        {showRoutine && (
+          <StatTile
+            featured
+            label="Índice da rotina"
+            icon={<Activity />}
+            tone={adherence.combinedIndex >= performancePrefs.consistencyTargetPercent ? 'emerald' : 'cyan'}
+            value={formatPercent(adherence.combinedIndex)}
+            progress={adherence.combinedIndex}
+            hint={`Meta de constância ${performancePrefs.consistencyTargetPercent}%`}
+          />
+        )}
+      </MetricsPanel>
+    );
+  }
+
   return (
-    <MetricsPanel title="Panorama do mês" description={record.label} icon={<Gauge />}>
-      {showFinance && (
+    <section aria-label="Panorama do mês" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Gauge className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Panorama do mês
+          </h2>
+          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">· {record.label}</span>
+        </div>
+      </div>
+
+      {/* Bento Row 1: 1 Featured Highlight Card + 4 Neutral Summary Cards */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <StatTile
-          label="Entradas do mês"
-          icon={<TrendingUp />}
-          tone="emerald"
-          value={formatBRL(fin.totalIncomes)}
-          hint="Receitas registradas"
-        />
-      )}
-      {showFinance && (
-        <StatTile
-          label="Saídas do mês"
-          icon={<Wallet />}
-          tone="rose"
-          value={formatBRL(fin.totalExpenses)}
-          hint="Despesas totais do mês"
-        />
-      )}
-      {showFinance && (
-        <StatTile
-          label="Taxa de poupança"
+          featured
+          className="lg:col-span-5"
+          label="Sobra do mês"
           icon={<PiggyBank />}
           tone={fin.savingsRate >= 20 ? 'emerald' : fin.savingsRate >= 0 ? 'amber' : 'rose'}
-          value={formatPercent(fin.savingsRate)}
+          value={formatBRL(fin.surplus)}
           progress={Math.max(0, fin.savingsRate)}
-          hint={`Sobra de ${formatBRL(fin.surplus)}`}
+          hint={
+            comparison.previous ? (
+              <>
+                Taxa de poupança {formatPercent(fin.savingsRate)} ·{' '}
+                <span
+                  className={
+                    comparison.surplusDiff >= 0 ? 'font-medium text-emerald-400' : 'font-medium text-rose-400'
+                  }
+                >
+                  {formatSignedBRL(comparison.surplusDiff)}
+                  {comparison.surplusDiffPercent !== null
+                    ? ` (${comparison.surplusDiffPercent >= 0 ? '+' : ''}${formatPercent(comparison.surplusDiffPercent)})`
+                    : ''}{' '}
+                  vs. mês ant.
+                </span>
+              </>
+            ) : (
+              `Taxa de poupança de ${formatPercent(fin.savingsRate)} · ${formatPercent(fin.paidPercent)} pago`
+            )
+          }
         />
-      )}
-      {showRoutine && (
-        <StatTile
-          label="Índice da rotina"
-          icon={<Activity />}
-          tone={adherence.combinedIndex >= performancePrefs.consistencyTargetPercent ? 'emerald' : 'cyan'}
-          value={formatPercent(adherence.combinedIndex)}
-          progress={adherence.combinedIndex}
-          hint={`Meta de constância ${performancePrefs.consistencyTargetPercent}%`}
-        />
-      )}
-      {showFinance && entitlements.can('goals') && (
-        <StatTile
-          label="Metas atingidas"
-          icon={<Target />}
-          tone="violet"
-          value={`${goals.metCount}/${goals.goalRows.length}`}
-          progress={goals.overallPercent}
-          hint={`${formatPercent(goals.overallPercent)} do planejado`}
-        />
-      )}
-      {showFinance && entitlements.can('goals') && (
-        <StatTile
-          label="Acumulado em metas"
-          icon={<PiggyBank />}
-          tone="cyan"
-          value={formatBRL(goals.totalAchieved)}
-          hint={`Alvo total: ${formatBRL(goals.totalPlanned)}`}
-        />
-      )}
-      {showFinance && (
-        <StatTile
-          label="Contas pendentes"
-          icon={<Receipt />}
-          tone={fin.pendingCount > 0 ? 'amber' : 'emerald'}
-          value={formatBRL(fin.pendingAmount)}
-          hint={`${fin.pendingCount} ${fin.pendingCount === 1 ? 'conta' : 'contas'} em aberto`}
-        />
-      )}
-      {showFinance && (
-        <StatTile
-          label="Pago no mês"
-          icon={<CheckCircle2 />}
-          tone="cyan"
-          value={formatPercent(fin.paidPercent)}
-          progress={fin.paidPercent}
-          hint={`${formatBRL(fin.paidAmount)} de ${formatBRL(fin.totalExpenses)}`}
-        />
-      )}
-      {showFinance && (
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
+          <StatTile
+            label="Entradas do mês"
+            icon={<TrendingUp />}
+            tone="emerald"
+            value={formatBRL(fin.totalIncomes)}
+            hint={
+              comparison.previous ? (
+                <span
+                  className={
+                    comparison.incomesDiff >= 0
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                      : 'font-medium text-amber-600 dark:text-amber-400'
+                  }
+                >
+                  {formatSignedBRL(comparison.incomesDiff)} vs. mês ant.
+                </span>
+              ) : (
+                'Primeiro mês da série'
+              )
+            }
+          />
+
+          <StatTile
+            label="Saídas do mês"
+            icon={<Wallet />}
+            tone="rose"
+            value={formatBRL(fin.totalExpenses)}
+            hint={
+              comparison.previous ? (
+                <span
+                  className={
+                    comparison.expensesDiff <= 0
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                      : 'font-medium text-rose-600 dark:text-rose-400'
+                  }
+                >
+                  {formatSignedBRL(comparison.expensesDiff)} vs. mês ant.
+                </span>
+              ) : (
+                `Não plan.: ${formatBRL(comparison.current.unplannedExpenses)}`
+              )
+            }
+          />
+
+          <StatTile
+            label="Contas pendentes"
+            icon={<Receipt />}
+            tone={fin.pendingCount > 0 ? 'amber' : 'emerald'}
+            value={formatBRL(fin.pendingAmount)}
+            progress={fin.paidPercent}
+            hint={`${fin.pendingCount} ${fin.pendingCount === 1 ? 'conta' : 'contas'} em aberto · ${formatPercent(fin.paidPercent)} pago`}
+          />
+
+          {showRoutine ? (
+            <StatTile
+              label="Índice da rotina"
+              icon={<Activity />}
+              tone={
+                adherence.combinedIndex >= performancePrefs.consistencyTargetPercent
+                  ? 'emerald'
+                  : 'cyan'
+              }
+              value={formatPercent(adherence.combinedIndex)}
+              progress={adherence.combinedIndex}
+              hint={`Meta de constância ${performancePrefs.consistencyTargetPercent}%`}
+            />
+          ) : showGoals ? (
+            <StatTile
+              label="Acumulado em metas"
+              icon={<Target />}
+              tone="cyan"
+              value={formatBRL(goals.totalAchieved)}
+              hint={`No mês: ${formatSignedBRL(goalsSummary.reservedInMonth)} · Alvo: ${formatBRL(goals.totalPlanned)}`}
+            />
+          ) : (
+            <StatTile
+              label="Pago no mês"
+              icon={<CheckCircle2 />}
+              tone="cyan"
+              value={formatPercent(fin.paidPercent)}
+              progress={fin.paidPercent}
+              hint={`${formatBRL(fin.paidAmount)} de ${formatBRL(fin.totalExpenses)}`}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Secondary Bento Row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {showRoutine && showGoals && (
+          <StatTile
+            label="Acumulado em metas"
+            icon={<PiggyBank />}
+            tone="cyan"
+            value={formatBRL(goals.totalAchieved)}
+            hint={
+              <>
+                No mês:{' '}
+                <span
+                  className={
+                    goalsSummary.reservedInMonth >= 0
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                      : 'font-medium text-amber-600 dark:text-amber-400'
+                  }
+                >
+                  {formatSignedBRL(goalsSummary.reservedInMonth)}
+                </span>{' '}
+                · Alvo: {formatBRL(goals.totalPlanned)}
+              </>
+            }
+          />
+        )}
+
+        {showGoals && (
+          <StatTile
+            label="Metas atingidas"
+            icon={<Target />}
+            tone="violet"
+            value={`${goals.metCount}/${goals.goalRows.length}`}
+            progress={goals.overallPercent}
+            hint={`${formatPercent(goals.overallPercent)} do planejado`}
+          />
+        )}
+
         <StatTile
           label="Meses à frente"
           icon={<CalendarRange />}
@@ -146,9 +275,8 @@ export function OverviewMetricsPanel() {
           value={plannedAhead}
           hint={plannedAhead > 0 ? 'Planejados após este mês' : 'Nenhum mês futuro planejado'}
         />
-      
-      )}
-</MetricsPanel>
+      </div>
+    </section>
   );
 }
 
@@ -157,61 +285,228 @@ export function OverviewMetricsPanel() {
 export function FinanceMetricsPanel() {
   const { financeData, selectedMonthKey } = useLifeOs();
   const record = getMonthRecord(financeData, selectedMonthKey);
+  const prevKey = getPreviousMonthKey(selectedMonthKey);
+  const previousRecord = financeData.months[prevKey] ?? null;
+  const comparison = calculateMonthComparison(record, previousRecord);
   const m = calculateFinanceRouteMetrics(record);
+  const paymentSlices = calculatePaymentMethodBreakdown(record.expenses);
 
   return (
-    <MetricsPanel title="Métricas financeiras" description={record.label} icon={<Wallet />}>
-      <StatTile label="Entradas do mês" icon={<TrendingUp />} tone="emerald" value={formatBRL(m.totalIncomes)} hint="Total de receitas" />
-      <StatTile label="Saídas do mês" icon={<Wallet />} tone="rose" value={formatBRL(m.totalExpenses)} hint="Total de despesas" />
-      <StatTile label="Sobra líquida" icon={<PiggyBank />} tone={m.surplus >= 0 ? 'emerald' : 'rose'} value={formatBRL(m.surplus)} hint={m.surplus >= 0 ? 'Saldo positivo no mês' : 'Déficit no mês'} />
-      <StatTile
-        label="Taxa de poupança"
-        icon={<PiggyBank />}
-        tone={m.savingsRate >= 20 ? 'emerald' : m.savingsRate >= 0 ? 'amber' : 'rose'}
-        value={formatPercent(m.savingsRate)}
-        progress={Math.max(0, m.savingsRate)}
-        hint={`Sobra: ${formatBRL(m.surplus)}`}
-      />
-      <StatTile
-        label="Fixos · Variáveis · Metas"
-        icon={<Layers />}
-        tone="cyan"
-        value={
-          <span className="text-base sm:text-lg">
-            {Math.round(m.fixedPercent)}% · {Math.round(m.variablePercent)}% · {Math.round(m.goalsPercent)}%
-          </span>
-        }
-        segments={[
-          { label: 'Fixos', percent: m.fixedPercent, tone: 'cyan' },
-          { label: 'Variáveis', percent: m.variablePercent, tone: 'amber' },
-          { label: 'Metas', percent: m.goalsPercent, tone: 'violet' },
-        ]}
-        hint={
-          <span className="flex flex-wrap gap-x-2">
-            <span className="text-cyan-600 dark:text-cyan-400">■ Fixos</span>
-            <span className="text-amber-600 dark:text-amber-400">■ Var.</span>
-            <span className="text-violet-600 dark:text-violet-400">■ Metas</span>
-          </span>
-        }
-      />
-      <StatTile
-        label="Pago vs. pendente"
-        icon={<CheckCircle2 />}
-        tone="emerald"
-        value={formatPercent(m.paidPercent)}
-        progress={m.paidPercent}
-        hint={`${formatBRL(m.paidAmount)} pagos · ${formatBRL(m.pendingAmount)} pendentes`}
-      />
-      <StatTile
-        label="Pendências"
-        icon={<Receipt />}
-        tone={m.pendingCount > 0 ? 'amber' : 'emerald'}
-        value={m.pendingCount}
-        hint={m.pendingCount > 0 ? `${formatBRL(m.pendingAmount)} a pagar` : 'Tudo quitado'}
-      />
-      <StatTile label="Custos fixos" icon={<CalendarClock />} tone="cyan" value={formatBRL(m.fixedAmount)} hint="Contas recorrentes do mês" />
-      <StatTile label="Destinado a metas" icon={<Target />} tone="violet" value={formatBRL(m.goalsAmount)} hint="Aportes e reservas" />
-    </MetricsPanel>
+    <section aria-label="Métricas financeiras" className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Wallet className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Métricas financeiras
+          </h2>
+          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">· {record.label}</span>
+        </div>
+      </div>
+
+      {/* Linha Principal: 4 KPIs essenciais (Sobra líquida em destaque) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile
+          featured
+          label="Sobra líquida"
+          icon={<PiggyBank />}
+          tone={m.surplus >= 0 ? 'emerald' : 'rose'}
+          value={formatBRL(m.surplus)}
+          hint={
+            comparison.previous ? (
+              <span
+                className={
+                  comparison.surplusDiff >= 0
+                    ? 'font-medium text-emerald-400'
+                    : 'font-medium text-rose-400'
+                }
+              >
+                {formatSignedBRL(comparison.surplusDiff)}
+                {comparison.surplusDiffPercent !== null
+                  ? ` (${comparison.surplusDiffPercent >= 0 ? '+' : ''}${formatPercent(comparison.surplusDiffPercent)})`
+                  : ''}{' '}
+                vs. mês ant.
+              </span>
+            ) : m.surplus >= 0 ? (
+              'Saldo positivo · 1º mês'
+            ) : (
+              'Déficit · 1º mês'
+            )
+          }
+        />
+
+        <StatTile
+          label="Entradas do mês"
+          icon={<TrendingUp />}
+          tone="emerald"
+          value={formatBRL(m.totalIncomes)}
+          hint={
+            comparison.previous ? (
+              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <span>Recebido: {formatBRL(comparison.current.paidIncomes)}</span>
+                <span
+                  className={
+                    comparison.incomesDiff >= 0
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                      : 'font-medium text-amber-600 dark:text-amber-400'
+                  }
+                >
+                  {formatSignedBRL(comparison.incomesDiff)} vs. mês ant.
+                </span>
+              </span>
+            ) : (
+              `Recebido: ${formatBRL(comparison.current.paidIncomes)}`
+            )
+          }
+        />
+
+        <StatTile
+          label="Saídas do mês"
+          icon={<Wallet />}
+          tone="rose"
+          value={formatBRL(m.totalExpenses)}
+          hint={
+            comparison.previous ? (
+              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <span>Não plan.: {formatBRL(comparison.current.unplannedExpenses)}</span>
+                <span
+                  className={
+                    comparison.expensesDiff <= 0
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                      : 'font-medium text-rose-600 dark:text-rose-400'
+                  }
+                >
+                  {formatSignedBRL(comparison.expensesDiff)} vs. mês ant.
+                </span>
+              </span>
+            ) : (
+              `Não plan.: ${formatBRL(comparison.current.unplannedExpenses)}`
+            )
+          }
+        />
+
+        <StatTile
+          label="Taxa de poupança"
+          icon={<PiggyBank />}
+          tone={m.savingsRate >= 20 ? 'emerald' : m.savingsRate >= 0 ? 'amber' : 'rose'}
+          value={formatPercent(m.savingsRate)}
+          progress={Math.max(0, m.savingsRate)}
+          hint={`Pago: ${formatPercent(m.paidPercent)} das saídas`}
+        />
+      </div>
+
+      {/* Faixa secundária compacta: indicadores complementares + meios de pagamento */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)] sm:px-5 sm:py-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="min-w-0 space-y-1.5">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Fixos · Var. · Metas</span>
+            </span>
+            <p className="font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+              {m.fixedRoundedPercent}% · {m.variableRoundedPercent}% · {m.goalsRoundedPercent}%
+            </p>
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]" aria-hidden="true">
+              <div className="bg-cyan-500" style={{ width: `${Math.max(0, m.fixedRoundedPercent)}%` }} />
+              <div className="bg-amber-500" style={{ width: `${Math.max(0, m.variableRoundedPercent)}%` }} />
+              <div className="bg-violet-500" style={{ width: `${Math.max(0, m.goalsRoundedPercent)}%` }} />
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Pago vs. pendente</span>
+            </span>
+            <p className="font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+              {formatPercent(m.paidPercent)}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-muted)] tabular-nums">
+              {formatBRL(m.paidAmount)} pagos
+            </p>
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Receipt className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Pendências</span>
+            </span>
+            <p
+              className={
+                m.pendingCount > 0
+                  ? 'font-mono text-sm font-semibold text-amber-600 dark:text-amber-400 tabular-nums'
+                  : 'font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums'
+              }
+            >
+              {m.pendingCount > 0 ? `${m.pendingCount} (${formatBRL(m.pendingAmount)})` : 'Tudo quitado'}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-muted)]">
+              {m.pendingCount > 0 ? 'Em aberto no mês' : 'Sem contas pendentes'}
+            </p>
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Custos fixos</span>
+            </span>
+            <p className="font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+              {formatBRL(m.fixedAmount)}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-muted)]">Recorrentes do mês</p>
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Destinado a metas</span>
+            </span>
+            <p className="font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+              {formatBRL(m.goalsAmount)}
+            </p>
+            <p className="truncate text-[11px] text-[var(--text-muted)]">Aportes e reservas</p>
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-3.5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Meios de pagamento
+            </p>
+            <span className="text-[11px] text-[var(--text-muted)]">% das saídas</span>
+          </div>
+          <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2 xl:grid-cols-4">
+            {paymentSlices.map((slice) => (
+              <div key={slice.id} className="min-w-0">
+                <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+                  <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: slice.color }}
+                    />
+                    <span className="truncate">{slice.label}</span>
+                  </span>
+                  <span className="shrink-0 font-mono font-medium text-[var(--text-primary)] tabular-nums">
+                    {formatBRL(slice.amount)}{' '}
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      ({Math.round(slice.percent)}%)
+                    </span>
+                  </span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, slice.percent)}%`,
+                      backgroundColor: slice.color,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -276,7 +571,7 @@ export function RoutineMetricsPanel() {
           tone="violet"
           value={formatPercent(perfMetrics.performanceGoalsAvg)}
           progress={perfMetrics.performanceGoalsAvg}
-          hint={`${routineData.performanceGoals.length} metas acompanhadas`}
+          hint={`${routineData.performanceGoals.length} ${routineData.performanceGoals.length === 1 ? 'meta acompanhada' : 'metas acompanhadas'}`}
         />
       </MetricsPanel>
 
@@ -330,7 +625,13 @@ export function PerformanceMetricsPanel() {
         value={formatBRL(m.totalMonthlyVelocity)}
         hint="Aporte líquido médio/mês (6 meses)"
       />
-      <StatTile label="Gap restante" icon={<Hourglass />} tone="amber" value={formatBRL(m.totalRemaining)} hint={`${financeData.goals.length} metas financeiras`} />
+      <StatTile
+        label="Gap restante"
+        icon={<Hourglass />}
+        tone="amber"
+        value={formatBRL(m.totalRemaining)}
+        hint={`${financeData.goals.length} ${financeData.goals.length === 1 ? 'meta financeira' : 'metas financeiras'}`}
+      />
       <StatTile
         label="Projeção de conclusão"
         icon={<CalendarRange />}
@@ -378,7 +679,43 @@ export function PerformanceMetricsPanel() {
 /* ------------------------------ Configurações ------------------------------ */
 
 export function SettingsMetricsPanel() {
-  const { authSession, integrationsDraft, financeData, accountProfile } = useLifeOs();
+  const pathname = usePathname();
+  const { isHydrated, isCloudSession, authSession, integrationsDraft, financeData, accountProfile } =
+    useLifeOs();
+  const [cloudIntegrations, setCloudIntegrations] = useState<
+    SafeIntegrationConnectionDto[] | null
+  >(null);
+
+  useEffect(() => {
+    if (!isHydrated || !isCloudSession) return;
+    let cancelled = false;
+
+    const load = () => {
+      void fetch('/api/integrations', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((payload: { connections?: SafeIntegrationConnectionDto[] } | null) => {
+          if (!cancelled && payload?.connections) {
+            setCloudIntegrations(payload.connections);
+          }
+        })
+        .catch(() => {
+          // Mantém último estado conhecido em caso de falha transitória
+        });
+    };
+
+    load();
+    const onUpdated = () => load();
+    window.addEventListener('lifin:integrations-updated', onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('lifin:integrations-updated', onUpdated);
+    };
+  }, [isCloudSession, isHydrated, pathname]);
+
   // Relido a cada render (o painel re-renderiza quando algo persistido muda)
   const usageKey = useClientValue(() => {
     const u = estimateStorageUsage(readLocalStorageEntries());
@@ -390,9 +727,28 @@ export function SettingsMetricsPanel() {
     return { ...base, bytes, keys, percent: Math.round((bytes / base.quotaBytes) * 1000) / 10 };
   }, [usageKey]);
 
-  const connections = useMemo(() => Object.values(integrationsDraft.connections), [integrationsDraft]);
-  const connected = connections.filter((c) => c.status === 'connected').length;
-  const partial = connections.filter((c) => c.status === 'partial' || c.status === 'awaiting_callback').length;
+  const { connected, partial } = useMemo(() => {
+    if (isCloudSession) {
+      if (!cloudIntegrations) {
+        return { connected: 0, partial: 0 };
+      }
+      const validIds = new Set(INTEGRATIONS.map((i) => i.id));
+      const relevant = cloudIntegrations.filter((c) => validIds.has(c.integrationId));
+      return {
+        connected: relevant.filter((c) => c.status === 'connected').length,
+        partial: relevant.filter(
+          (c) => c.status === 'partial' || c.status === 'awaiting_callback',
+        ).length,
+      };
+    }
+    const localConnections = Object.values(integrationsDraft.connections);
+    return {
+      connected: localConnections.filter((c) => c.status === 'connected').length,
+      partial: localConnections.filter(
+        (c) => c.status === 'partial' || c.status === 'awaiting_callback',
+      ).length,
+    };
+  }, [cloudIntegrations, integrationsDraft, isCloudSession]);
   const monthsWithData = (Object.keys(financeData.months) as MonthKey[]).filter(
     (k) => getMonthDataStatus(financeData, k) !== 'empty',
   ).length;
@@ -400,38 +756,62 @@ export function SettingsMetricsPanel() {
   const sessionLabel = authSession.isAuthenticated
     ? authSession.mode === 'demo'
       ? 'Local / demo'
-      : AUTH_PROVIDERS[authSession.provider ?? 'google'].name
+      : authSession.simulated === false
+        ? `${AUTH_PROVIDERS[authSession.provider ?? 'google'].name} · Neon Sync`
+        : AUTH_PROVIDERS[authSession.provider ?? 'google'].name
     : 'Encerrada';
   const lastLogin = authSession.lastLoginAt
     ? formatDateTimeBR(authSession.lastLoginAt, accountProfile.timezone)
     : null;
 
   return (
-    <MetricsPanel title="Status do sistema" icon={<ShieldCheck />} columns={2}>
-      <StatTile
-        label="Sessão"
-        icon={<ShieldCheck />}
-        tone={authSession.isAuthenticated ? 'emerald' : 'rose'}
-        value={sessionLabel}
-        hint={lastLogin ? `Último acesso ${lastLogin}` : authSession.email || 'Sem login registrado'}
-      />
-      <StatTile
-        label="Armazenamento local"
-        icon={<Database />}
-        tone={usage.percent > 80 ? 'rose' : usage.percent > 50 ? 'amber' : 'cyan'}
-        value={formatBytes(usage.bytes)}
-        progress={Math.max(usage.percent, usage.bytes > 0 ? 1 : 0)}
-        hint={`${usage.keys} chaves · ${formatPercent(usage.percent)} de ~5 MB`}
-      />
-      <StatTile
-        label="Integrações"
-        icon={<PlugZap />}
-        tone={connected > 0 ? 'emerald' : 'neutral'}
-        value={`${connected}/${INTEGRATIONS.length}`}
-        progress={(connected / INTEGRATIONS.length) * 100}
-        hint={partial > 0 ? `${partial} com permissões pendentes` : connected > 0 ? 'Conectadas via OAuth (simulado)' : 'Nenhuma conectada'}
-      />
-      <StatTile label="Meses alocados" icon={<CalendarRange />} tone="violet" value={monthsWithData} hint="Com lançamentos ou planejados" />
-    </MetricsPanel>
+    <section aria-label="Status do sistema" className="space-y-3">
+      <div className="flex items-center gap-2">
+        <ShieldCheck className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          Status do sistema
+        </h2>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile
+          label="Sessão"
+          icon={<ShieldCheck />}
+          tone={authSession.isAuthenticated ? 'emerald' : 'rose'}
+          value={sessionLabel}
+          hint={lastLogin ? `Último acesso ${lastLogin}` : authSession.email || 'Sem login registrado'}
+        />
+        <StatTile
+          label="Armazenamento local"
+          icon={<Database />}
+          tone={usage.percent > 80 ? 'rose' : usage.percent > 50 ? 'amber' : 'cyan'}
+          value={formatBytes(usage.bytes)}
+          progress={Math.max(usage.percent, usage.bytes > 0 ? 1 : 0)}
+          hint={`${usage.keys} chaves · ${formatPercent(usage.percent)} de ~5 MB`}
+        />
+        <StatTile
+          label="Integrações"
+          icon={<PlugZap />}
+          tone={connected > 0 ? 'emerald' : 'neutral'}
+          value={`${connected}/${INTEGRATIONS.length}`}
+          progress={(connected / INTEGRATIONS.length) * 100}
+          hint={
+            partial > 0
+              ? `${partial} com permissões pendentes`
+              : connected > 0
+                ? isCloudSession
+                  ? 'Conectadas na nuvem (Neon)'
+                  : 'Conectadas via OAuth (simulado)'
+                : 'Nenhuma conectada'
+          }
+        />
+        <StatTile
+          label="Meses alocados"
+          icon={<CalendarRange />}
+          tone="violet"
+          value={monthsWithData}
+          hint="Com lançamentos ou planejados"
+        />
+      </div>
+    </section>
   );
 }

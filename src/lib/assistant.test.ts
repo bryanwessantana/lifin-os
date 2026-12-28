@@ -124,11 +124,11 @@ describe('Planos e entitlements', () => {
 
   it('bloqueia rotas fora do plano, incluindo subrotas, e libera as neutras', () => {
     const ent = getEntitlements(sub('finance'));
-    assert.equal(canAccessRoute(ent, '/financeiro'), true);
-    assert.equal(canAccessRoute(ent, '/rotina'), false);
+    assert.equal(canAccessRoute(ent, '/finances'), true);
+    assert.equal(canAccessRoute(ent, '/routine'), false);
     assert.equal(canAccessRoute(ent, '/performance/x'), false);
-    assert.equal(canAccessRoute(ent, '/'), true);
-    assert.equal(canAccessRoute(ent, '/configuracoes/plano'), true);
+    assert.equal(canAccessRoute(ent, '/home'), true);
+    assert.equal(canAccessRoute(ent, '/settings/plan'), true);
   });
 
   it('sugere a menor troca de plano que libera a feature', () => {
@@ -155,7 +155,7 @@ describe('Planos e entitlements', () => {
     const res = applySearchEntitlements(index, getEntitlements(sub('routine')).can, { assistant: 'aiAssistant' });
     assert.ok(!res.some((e) => e.kind === 'income' || e.kind === 'expense' || e.kind === 'goal'));
     assert.ok(res.some((e) => e.kind === 'task'));
-    const financeRoute = res.find((e) => e.href === '/financeiro');
+    const financeRoute = res.find((e) => e.href === '/finances');
     assert.equal(financeRoute?.lockedFeature, 'finance');
     assert.equal(res.find((e) => e.actionId === 'assistant')?.lockedFeature, 'aiAssistant');
     assert.equal(res.find((e) => e.actionId === 'theme')?.lockedFeature, undefined);

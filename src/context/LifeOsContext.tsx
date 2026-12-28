@@ -24,6 +24,14 @@ import {
   getIntegrationGrants,
   type SignInCallbackInput,
 } from '@/lib/authProviders';
+import { isSafeAvatarSrc } from '@/lib/avatar';
+import {
+  fetchBootstrapSnapshot,
+  fetchServerSession,
+  isUuidString,
+  makeCloudUuid,
+  syncApiRequest,
+} from '@/lib/client/neonSync';
 import { syncGoalsWithExpense } from '@/lib/goalSync';
 import { switchRoutineWeek, upsertWeekSnapshot } from '@/lib/routineHistory';
 import {
@@ -34,6 +42,7 @@ import {
   getTodayInTimezone,
   isValidIsoDate,
 } from '@/lib/dateUtils';
+import { isLocalDemoAllowed } from '@/lib/demoMode';
 import {
   createEmptyFinanceYearData,
   createEmptyRoutineWeekData,
@@ -70,10 +79,10 @@ import {
   loadRoutineData,
   loadUiDates,
   resetAccountProfile,
-  resetAuthSession,
   resetDashboardConfig,
   resetIntegrationsDraft,
   resetPerformancePrefs,
+  resetPlanSubscription,
   saveAccountProfile,
   saveAuthSession,
   saveDashboardConfig,
@@ -310,7 +319,7 @@ interface LifeOsContextValue {
     focus: string;
   }) => void;
   deleteTrainingStudyPlan: (planId: string) => void;
-  addPlanItem: (planId: string, name: string, details: string) => void;
+  addPlanItem: (planId: string, name: string, details: string, completed?: boolean) => void;
   editPlanItem: (
     planId: string,
     itemId: string,
@@ -348,6 +357,9 @@ interface LifeOsContextValue {
 
   // Preferences & Account actions
   isHydrated: boolean;
+  isCloudSession: boolean;
+  isSyncingCloud: boolean;
+  reloadFromCloud: () => Promise<void>;
   accountProfile: AccountProfile;
   authSession: AuthSession;
   activeNamespace: string;
@@ -364,6 +376,10 @@ interface LifeOsContextValue {
     key: K,
     value: DashboardConfig['chartTypes'][K],
   ) => void;
+  updateDashboardColors: (updates: {
+    seriesColors?: Partial<NonNullable<DashboardConfig['seriesColors']>>;
+    categoryColors?: Partial<NonNullable<DashboardConfig['categoryColors']>>;
+  }) => void;
   resetDashboard: () => void;
   updatePerformancePrefs: (updates: Partial<PerformancePreferences>) => void;
   resetPerformance: () => void;
@@ -455,6 +471,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     DEFAULT_PLAN_SUBSCRIPTION,
   );
   const [isHydrated, setIsHydrated] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>('none');
   const [planMonthTarget, setPlanMonthTarget] = useState<MonthKey | null>(null);
   const [lastImportSummary, setLastImportSummary] =
@@ -479,10 +496,60 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const isAssistantOpen = activeOverlay === 'assistant';
 
   const activeNamespace = getNamespaceFromSession(authSession);
+  const isCloudSession =
+    authSession.isAuthenticated &&
+    authSession.mode === 'oauth' &&
+    authSession.simulated === false;
 
   const reportWrite = useCallback((res: StorageWriteResult) => {
     if (!res.ok && res.error) {
       setStorageError(res.error);
+    }
+  }, []);
+
+  const persistCloud = useCallback(
+    (label: string, request: () => Promise<unknown>, rollback?: () => void) => {
+      if (!isCloudSession) return;
+      void request().catch((err: unknown) => {
+        if (rollback) rollback();
+        const msg = err instanceof Error ? err.message : 'Erro de comunicação com o servidor.';
+        setStorageError(`Falha ao sincronizar "${label}" no Neon: ${msg}`);
+      });
+    },
+    [isCloudSession],
+  );
+
+  const hydrateFromCloud = useCallback(async () => {
+    setIsSyncingCloud(true);
+    try {
+      const bootstrap = await fetchBootstrapSnapshot();
+      const h = bootstrap.hydrated;
+      setAuthSession({
+        mode: 'oauth',
+        provider: bootstrap.authProvider,
+        email: bootstrap.user.email,
+        isAuthenticated: true,
+        simulated: false,
+      });
+      setAccountProfile(h.accountProfile);
+      setFinanceData(h.financeData);
+      setRoutineData(h.routineData);
+      setSelectedMonthKeyState(h.selectedMonthKey);
+      setWeekStartDateState(h.weekStartDate);
+      setDashboardConfig(h.dashboardConfig);
+      setPerformancePrefs(h.performancePrefs);
+      setPlanSubscription(h.planSubscription);
+      setCustomMonthTemplates(h.customMonthTemplates);
+      setThemeState(h.theme);
+      applyThemeToDom(h.theme);
+      setDensityState(h.density);
+      setUndoStack([]);
+      setStorageError(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao carregar conta do Neon.';
+      setStorageError(msg);
+    } finally {
+      setIsSyncingCloud(false);
     }
   }, []);
 
@@ -508,18 +575,77 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     setUndoStack([]);
   }, []);
 
-  // Hidratação inicial (agendada em microtask para evitar setState síncrono no corpo do effect)
+  // Hidratação inicial dual-mode: verifica sessão real httpOnly antes de recorrer ao localStorage
   useEffect(() => {
     let cancelled = false;
-    queueMicrotask(() => {
+    void (async () => {
+      try {
+        const savedSidebar = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+        if (savedSidebar === 'true' || savedSidebar === 'false') {
+          setSidebarCollapsed(savedSidebar === 'true');
+        }
+      } catch {
+        // ignore
+      }
+
+      const serverSession = await fetchServerSession();
       if (cancelled) return;
+
+      if (serverSession.authenticated && serverSession.user) {
+        // Estabelece imediatamente a identidade da sessão real e as datas atuais
+        // para que um erro temporário em /api/data/bootstrap não deixe a UI presa
+        // em "Modo Local / Demo" ou "Janeiro 2026".
+        const currentMonth = getCurrentMonthKey(DEFAULT_TIMEZONE);
+        const currentWeek = getCurrentWeekStartDate(DEFAULT_TIMEZONE);
+        setAuthSession({
+          mode: 'oauth',
+          provider: serverSession.authProvider,
+          email: serverSession.user.email,
+          isAuthenticated: true,
+          simulated: false,
+        });
+        setAccountProfile((prev) => ({
+          ...prev,
+          displayName: serverSession.user!.displayName,
+          avatarInitials: serverSession.user!.avatarInitials,
+          avatarUrl: serverSession.user!.avatarUrl ?? undefined,
+        }));
+        setSelectedMonthKeyState(currentMonth);
+        setWeekStartDateState(currentWeek);
+
+        await hydrateFromCloud();
+        if (!cancelled) setIsHydrated(true);
+        return;
+      }
+
+      if (!isLocalDemoAllowed()) {
+        setAuthSession({
+          mode: 'signed_out',
+          email: '',
+          isAuthenticated: false,
+          simulated: false,
+        });
+        try {
+          const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+          const nextTheme: UiTheme =
+            savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
+              ? savedTheme
+              : 'dark';
+          setThemeState(nextTheme);
+          applyThemeToDom(nextTheme);
+        } catch {
+          // ignore
+        }
+        if (!cancelled) setIsHydrated(true);
+        return;
+      }
+
       const session = loadAuthSession();
       setAuthSession(session);
       const ns = getNamespaceFromSession(session);
       loadNamespaceState(ns);
       setCustomMonthTemplates(loadCustomMonthTemplates());
       setCustomWeekTemplates(loadCustomWeekTemplates());
-      setIsHydrated(true);
 
       try {
         const savedDensity = window.localStorage.getItem(DENSITY_STORAGE_KEY);
@@ -535,19 +661,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             : 'dark';
         setThemeState(nextTheme);
         applyThemeToDom(nextTheme);
-
-        const savedSidebar = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-        if (savedSidebar === 'true' || savedSidebar === 'false') {
-          setSidebarCollapsed(savedSidebar === 'true');
-        }
       } catch {
         // ignore
       }
-    });
+
+      if (!cancelled) setIsHydrated(true);
+    })();
     return () => {
       cancelled = true;
     };
-  }, [loadNamespaceState]);
+  }, [hydrateFromCloud, loadNamespaceState]);
 
   // Acompanha mudanças do tema do sistema quando theme === 'system'
   useEffect(() => {
@@ -732,10 +855,14 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     setFinanceData((prev) => {
       if (prev.months[key]) return prev;
       const ensured = ensureMonthRecord(prev, key);
-      reportWrite(saveFinanceData(ensured.data, activeNamespace));
+      if (!isCloudSession) {
+        reportWrite(saveFinanceData(ensured.data, activeNamespace));
+      }
       return ensured.data;
     });
-    reportWrite(saveUiDates({ selectedMonthKey: key, weekStartDate }, activeNamespace));
+    if (!isCloudSession) {
+      reportWrite(saveUiDates({ selectedMonthKey: key, weekStartDate }, activeNamespace));
+    }
   };
 
   const setWeekStartDate = (date: string) => {
@@ -744,12 +871,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         const next = switchRoutineWeek(prev, weekStartDate, date, {
           rollover: false,
         });
-        reportWrite(saveRoutineData(next, activeNamespace));
+        if (!isCloudSession) {
+          reportWrite(saveRoutineData(next, activeNamespace));
+        }
         return next;
       });
     }
     setWeekStartDateState(date);
-    reportWrite(saveUiDates({ selectedMonthKey, weekStartDate: date }, activeNamespace));
+    if (!isCloudSession) {
+      reportWrite(saveUiDates({ selectedMonthKey, weekStartDate: date }, activeNamespace));
+    }
   };
 
   const stepMonth = (delta: -1 | 1) => {
@@ -766,8 +897,30 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.density = density;
+  }, [density]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.lang = accountProfile.language === 'en' ? 'en' : 'pt-BR';
+  }, [accountProfile.language]);
+
   const setDensity = (next: UiDensity) => {
+    const prevDensity = density;
     setDensityState(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.density = next;
+    }
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar densidade',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', { density: next }),
+        () => setDensityState(prevDensity),
+      );
+      return;
+    }
     try {
       window.localStorage.setItem(DENSITY_STORAGE_KEY, next);
     } catch {
@@ -775,15 +928,30 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const setTheme = useCallback((next: UiTheme) => {
-    setThemeState(next);
-    applyThemeToDom(next);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setTheme = useCallback(
+    (next: UiTheme) => {
+      const prevTheme = theme;
+      setThemeState(next);
+      applyThemeToDom(next);
+      if (isCloudSession) {
+        persistCloud(
+          'Atualizar tema',
+          () => syncApiRequest('/api/data/preferences', 'PATCH', { theme: next }),
+          () => {
+            setThemeState(prevTheme);
+            applyThemeToDom(prevTheme);
+          },
+        );
+        return;
+      }
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    },
+    [isCloudSession, persistCloud, theme],
+  );
 
   const toggleTheme = useCallback(() => {
     const next: UiTheme =
@@ -819,10 +987,12 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     updater: (prev: FinanceYearData) => FinanceYearData,
   ) => {
     pushUndo(label);
-    setLastActionNotice(`${label} salvo localmente.`);
+    setLastActionNotice(`${label} ${isCloudSession ? 'salvo no Neon.' : 'salvo localmente.'}`);
     setFinanceData((prev) => {
       const next = updater(prev);
-      reportWrite(saveFinanceData(next, activeNamespace));
+      if (!isCloudSession) {
+        reportWrite(saveFinanceData(next, activeNamespace));
+      }
       return next;
     });
   };
@@ -832,10 +1002,12 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     updater: (prev: RoutineWeekData) => RoutineWeekData,
   ) => {
     pushUndo(label);
-    setLastActionNotice(`${label} salvo localmente.`);
+    setLastActionNotice(`${label} ${isCloudSession ? 'salvo no Neon.' : 'salvo localmente.'}`);
     setRoutineData((prev) => {
       const next = upsertWeekSnapshot(updater(prev), weekStartDate);
-      reportWrite(saveRoutineData(next, activeNamespace));
+      if (!isCloudSession) {
+        reportWrite(saveRoutineData(next, activeNamespace));
+      }
       return next;
     });
   };
@@ -843,11 +1015,28 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   // --- Finance Actions ---
 
   const addTransaction = (payload: NewTransactionPayload) => {
+    const prevSnapshot = financeData;
     const stamp = Date.now();
-    const id = `${payload.kind === 'INCOME' ? 'inc' : 'exp'}-${stamp}`;
+    const id = isCloudSession
+      ? makeCloudUuid()
+      : `${payload.kind === 'INCOME' ? 'inc' : 'exp'}-${stamp}`;
     const targetMonthKey: MonthKey = isValidIsoDate(payload.date)
       ? (payload.date.slice(0, 7) as MonthKey)
       : selectedMonthKey;
+
+    const linkedGoalId =
+      payload.kind === 'EXPENSE'
+        ? payload.goalId !== undefined
+          ? payload.goalId || undefined
+          : payload.category === 'Reserva / Metas'
+            ? financeData.goals[0]?.id
+            : undefined
+        : undefined;
+    const linkedMovId = linkedGoalId
+      ? isCloudSession
+        ? makeCloudUuid()
+        : `mov-tx-${stamp}`
+      : undefined;
 
     mutateFinance(`Adicionar ${payload.description}`, (prev) => {
       const { data: withMonth, record: monthRec } = ensureMonthRecord(
@@ -879,14 +1068,6 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      const linkedGoalId =
-        payload.goalId !== undefined
-          ? payload.goalId || undefined
-          : payload.category === 'Reserva / Metas'
-            ? withMonth.goals[0]?.id
-            : undefined;
-      const linkedMovId = linkedGoalId ? `mov-tx-${stamp}` : undefined;
-
       const item: ExpenseItem = {
         id,
         monthKey: targetMonthKey,
@@ -917,9 +1098,55 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+
+    if (isCloudSession) {
+      persistCloud(
+        `Adicionar ${payload.description}`,
+        () =>
+          syncApiRequest('/api/data/transactions', 'POST', {
+            id,
+            kind: payload.kind,
+            monthKey: targetMonthKey,
+            description: payload.description,
+            category: payload.category,
+            amount: payload.amount,
+            transactionDate: payload.date,
+            paidDate: payload.status === 'PAGO' ? payload.date : null,
+            paymentMethod: payload.paymentMethod,
+            status: payload.status,
+            isPlanned: payload.isPlanned,
+            isFixed: payload.kind === 'EXPENSE' ? payload.isFixed : false,
+            goalId: linkedGoalId ?? null,
+            goalMovementId: linkedMovId ?? null,
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const toggleTransactionStatus = (kind: 'INCOME' | 'EXPENSE', id: string) => {
+    const prevSnapshot = financeData;
+    const currentMonthRec = financeData.months[selectedMonthKey];
+    const currentTx =
+      kind === 'INCOME'
+        ? currentMonthRec?.incomes.find((i) => i.id === id)
+        : currentMonthRec?.expenses.find((e) => e.id === id);
+    const nextStatus = currentTx?.status === 'PAGO' ? 'PENDENTE' : 'PAGO';
+    const nextPaidDate =
+      nextStatus === 'PAGO'
+        ? kind === 'INCOME'
+          ? (currentTx as IncomeItem | undefined)?.date ?? null
+          : (currentTx as ExpenseItem | undefined)?.dueDate ?? null
+        : null;
+    const newMovId =
+      kind === 'EXPENSE' &&
+      (currentTx as ExpenseItem | undefined)?.goalId &&
+      !(currentTx as ExpenseItem | undefined)?.goalMovementId
+        ? isCloudSession
+          ? makeCloudUuid()
+          : `mov-tx-${id}`
+        : (currentTx as ExpenseItem | undefined)?.goalMovementId;
+
     mutateFinance('Alternar status de pagamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -935,7 +1162,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                 inc.id === id
                   ? {
                       ...inc,
-                      status: inc.status === 'PAGO' ? 'PENDENTE' : 'PAGO',
+                      status: nextStatus,
                     }
                   : inc,
               ),
@@ -947,15 +1174,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       let updatedExpense: ExpenseItem | undefined;
       const nextExpenses = monthRec.expenses.map((exp) => {
         if (exp.id !== id) return exp;
-        const nextStatus = exp.status === 'PAGO' ? 'PENDENTE' : 'PAGO';
         const nextExp: ExpenseItem = {
           ...exp,
           status: nextStatus,
           paidDate: nextStatus === 'PAGO' ? exp.dueDate : undefined,
-          goalMovementId:
-            exp.goalId && !exp.goalMovementId
-              ? `mov-tx-${exp.id}`
-              : exp.goalMovementId,
+          goalMovementId: newMovId,
         };
         updatedExpense = nextExp;
         return nextExp;
@@ -977,6 +1200,22 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Alternar status de pagamento',
+        () =>
+          syncApiRequest('/api/data/transactions', 'PATCH', {
+            id,
+            status: nextStatus,
+            paidDate: nextPaidDate,
+            ...(kind === 'EXPENSE' && newMovId && isUuidString(newMovId)
+              ? { goalMovementId: newMovId }
+              : {}),
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const updateTransaction = (
@@ -992,6 +1231,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       goalId?: string;
     },
   ) => {
+    const prevSnapshot = financeData;
     mutateFinance('Editar lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1034,7 +1274,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         const nextGoalId =
           updates.goalId !== undefined ? updates.goalId || undefined : exp.goalId;
         const nextMovId = nextGoalId
-          ? (exp.goalMovementId ?? `mov-tx-${exp.id}`)
+          ? (exp.goalMovementId ?? (isCloudSession ? makeCloudUuid() : `mov-tx-${exp.id}`))
           : undefined;
         const nextExp: ExpenseItem = {
           ...exp,
@@ -1078,9 +1318,28 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Editar lançamento',
+        () =>
+          syncApiRequest('/api/data/transactions', 'PATCH', {
+            id,
+            amount: updates.amount,
+            transactionDate: updates.date,
+            isPlanned: updates.isPlanned,
+            ...(updates.description !== undefined ? { description: updates.description } : {}),
+            ...(updates.category !== undefined ? { category: updates.category } : {}),
+            ...(updates.isFixed !== undefined ? { isFixed: updates.isFixed } : {}),
+            ...(updates.goalId !== undefined ? { goalId: updates.goalId || null } : {}),
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const deleteTransaction = (kind: 'INCOME' | 'EXPENSE', id: string) => {
+    const prevSnapshot = financeData;
     mutateFinance('Excluir lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1112,6 +1371,14 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Excluir lançamento',
+        () => syncApiRequest(`/api/data/transactions?id=${encodeURIComponent(id)}`, 'DELETE'),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const addGoal = (payload: {
@@ -1123,7 +1390,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     priority: GoalPriority;
     color?: string;
   }) => {
-    const id = `goal-${Date.now()}`;
+    const prevSnapshot = financeData;
+    const id = isCloudSession ? makeCloudUuid() : `goal-${Date.now()}`;
     mutateFinance(`Criar meta "${payload.name}"`, (prev) => ({
       ...prev,
       goals: [
@@ -1141,6 +1409,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         },
       ],
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        `Criar meta "${payload.name}"`,
+        () =>
+          syncApiRequest('/api/data/goals', 'POST', {
+            id,
+            name: payload.name.trim(),
+            category: payload.category,
+            targetAmount: payload.targetAmount,
+            initialBalance: payload.initialBalance ?? 0,
+            deadlineMonth: payload.deadlineMonth ?? null,
+            priority: payload.priority,
+            color: payload.color ?? '#06b6d4',
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const updateGoal = (
@@ -1153,6 +1439,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       priority: GoalPriority;
     },
   ) => {
+    const prevSnapshot = financeData;
     mutateFinance(`Editar meta "${updates.name}"`, (prev) => ({
       ...prev,
       goals: prev.goals.map((g) =>
@@ -1168,18 +1455,45 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             },
       ),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        `Editar meta "${updates.name}"`,
+        () =>
+          syncApiRequest('/api/data/goals', 'PATCH', {
+            id,
+            name: updates.name.trim(),
+            category: updates.category,
+            targetAmount: updates.targetAmount,
+            deadlineMonth: updates.deadlineMonth ?? null,
+            priority: updates.priority,
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const deleteGoal = (id: string) => {
+    const prevSnapshot = financeData;
     mutateFinance('Excluir meta financeira', (prev) => ({
       ...prev,
       goals: prev.goals.filter((g) => g.id !== id),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Excluir meta financeira',
+        () => syncApiRequest(`/api/data/goals?id=${encodeURIComponent(id)}`, 'DELETE'),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const addGoalMovement = (payload: NewGoalMovementPayload) => {
+    const prevSnapshot = financeData;
     const stamp = Date.now();
-    const movId = `mov-${stamp}`;
+    const movId = isCloudSession ? makeCloudUuid() : `mov-${stamp}`;
+    const linkedExpenseId = isCloudSession ? makeCloudUuid() : `exp-mov-${stamp}`;
     const currentMonth = getCurrentMonthKey(accountProfile.timezone);
     const movDate =
       payload.monthKey === currentMonth
@@ -1202,7 +1516,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                 expenses: [
                   ...monthRec.expenses,
                   {
-                    id: `exp-mov-${stamp}`,
+                    id: linkedExpenseId,
                     monthKey: payload.monthKey,
                     description: payload.description || `Aporte ${targetGoal.name}`,
                     category: 'Reserva / Metas' as ExpenseCategory,
@@ -1246,6 +1560,25 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
+
+    if (isCloudSession && isUuidString(payload.goalId)) {
+      persistCloud(
+        `Movimentar meta (${payload.type})`,
+        () =>
+          syncApiRequest('/api/data/goal-movements', 'POST', {
+            id: movId,
+            goalId: payload.goalId,
+            monthKey: payload.monthKey,
+            date: movDate,
+            type: payload.type,
+            amount: payload.amount,
+            description: payload.description || payload.type,
+            paymentMethod: payload.paymentMethod,
+            ...(payload.type === 'APORTE' ? { linkedExpenseId } : {}),
+          }),
+        () => setFinanceData(prevSnapshot),
+      );
+    }
   };
 
   const monthTemplates = [...BUILTIN_MONTH_TEMPLATES, ...customMonthTemplates];
@@ -1342,8 +1675,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   // --- Routine Actions ---
 
   const addWeeklyTask = (payload: NewWeeklyTaskPayload) => {
+    const prevSnapshot = routineData;
+    const id = isCloudSession ? makeCloudUuid() : `wt-${Date.now()}`;
     const newTask: WeeklyTask = {
-      id: `wt-${Date.now()}`,
+      id,
       title: payload.title,
       category: payload.category,
       day: payload.day,
@@ -1357,72 +1692,160 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       ...prev,
       weeklyTasks: [...prev.weeklyTasks, newTask],
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        `Adicionar tarefa "${payload.title}"`,
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'POST', {
+            id,
+            weekStartDate,
+            title: payload.title,
+            category: payload.category,
+            day: payload.day ?? null,
+            targetCount: payload.targetCount,
+            completedCount: 0,
+            progressPercent: 0,
+            isCompleted: false,
+            priority: payload.priority,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const toggleWeeklyTaskComplete = (id: string) => {
+    const prevSnapshot = routineData;
+    const current = routineData.weeklyTasks.find((t) => t.id === id);
+    const nextCompleted = current ? !current.isCompleted : true;
+    const nextCount = current ? (nextCompleted ? current.targetCount : 0) : 0;
+    const nextPct = nextCompleted ? 100 : 0;
+
     mutateRoutine('Alternar conclusão de tarefa', (prev) => ({
       ...prev,
       weeklyTasks: prev.weeklyTasks.map((t) => {
         if (t.id !== id) return t;
-        const nextCompleted = !t.isCompleted;
         return {
           ...t,
           isCompleted: nextCompleted,
-          completedCount: nextCompleted ? t.targetCount : 0,
-          progressPercent: nextCompleted ? 100 : 0,
+          completedCount: nextCount,
+          progressPercent: nextPct,
         };
       }),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Alternar conclusão de tarefa',
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'PATCH', {
+            id,
+            isCompleted: nextCompleted,
+            completedCount: nextCount,
+            progressPercent: nextPct,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const updateWeeklyTaskCount = (id: string, delta: number) => {
+    const prevSnapshot = routineData;
+    const current = routineData.weeklyTasks.find((t) => t.id === id);
+    const nextCount = current
+      ? Math.min(current.targetCount, Math.max(0, current.completedCount + delta))
+      : 0;
+    const nextPct = current
+      ? Math.round((nextCount / Math.max(1, current.targetCount)) * 100)
+      : 0;
+    const nextCompleted = current ? nextCount >= current.targetCount : false;
+
     mutateRoutine('Atualizar progresso da tarefa', (prev) => ({
       ...prev,
       weeklyTasks: prev.weeklyTasks.map((t) => {
         if (t.id !== id) return t;
-        const nextCount = Math.min(
-          t.targetCount,
-          Math.max(0, t.completedCount + delta),
-        );
-        const pct = Math.round((nextCount / Math.max(1, t.targetCount)) * 100);
         return {
           ...t,
           completedCount: nextCount,
-          progressPercent: pct,
-          isCompleted: nextCount >= t.targetCount,
+          progressPercent: nextPct,
+          isCompleted: nextCompleted,
         };
       }),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Atualizar progresso da tarefa',
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'PATCH', {
+            id,
+            completedCount: nextCount,
+            progressPercent: nextPct,
+            isCompleted: nextCompleted,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const editWeeklyTask = (
     id: string,
     updates: { title: string; targetCount: number; priority: TaskPriority },
   ) => {
+    const prevSnapshot = routineData;
+    const current = routineData.weeklyTasks.find((t) => t.id === id);
+    const nextCount = current ? Math.min(current.completedCount, updates.targetCount) : 0;
+    const nextPct = Math.round((nextCount / Math.max(1, updates.targetCount)) * 100);
+    const nextCompleted = nextCount >= updates.targetCount;
+
     mutateRoutine('Editar tarefa semanal', (prev) => ({
       ...prev,
       weeklyTasks: prev.weeklyTasks.map((t) => {
         if (t.id !== id) return t;
-        const nextCount = Math.min(t.completedCount, updates.targetCount);
-        const pct = Math.round((nextCount / updates.targetCount) * 100);
         return {
           ...t,
           title: updates.title,
           targetCount: updates.targetCount,
           priority: updates.priority,
           completedCount: nextCount,
-          progressPercent: pct,
-          isCompleted: nextCount >= updates.targetCount,
+          progressPercent: nextPct,
+          isCompleted: nextCompleted,
         };
       }),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Editar tarefa semanal',
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'PATCH', {
+            id,
+            title: updates.title,
+            targetCount: updates.targetCount,
+            priority: updates.priority,
+            completedCount: nextCount,
+            progressPercent: nextPct,
+            isCompleted: nextCompleted,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const deleteWeeklyTask = (id: string) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Excluir tarefa semanal', (prev) => ({
       ...prev,
       weeklyTasks: prev.weeklyTasks.filter((t) => t.id !== id),
     }));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        'Excluir tarefa semanal',
+        () => syncApiRequest(`/api/data/weekly-tasks?id=${encodeURIComponent(id)}`, 'DELETE'),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const rolloverWeeklyTasks = () => {
@@ -1445,14 +1868,32 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleHabitDay = (habitId: string, day: DayOfWeek) => {
+    const prevSnapshot = routineData;
+    const currentHabit = routineData.dailyTasks.find((h) => h.id === habitId);
+    const nextCompleted = currentHabit ? !currentHabit.days[day] : true;
+
     mutateRoutine('Alternar hábito diário', (prev) => ({
       ...prev,
       dailyTasks: prev.dailyTasks.map((h) =>
         h.id === habitId
-          ? { ...h, days: { ...h.days, [day]: !h.days[day] } }
+          ? { ...h, days: { ...h.days, [day]: nextCompleted } }
           : h,
       ),
     }));
+
+    if (isCloudSession && isUuidString(habitId)) {
+      persistCloud(
+        'Alternar hábito diário',
+        () =>
+          syncApiRequest('/api/data/habit-logs', 'POST', {
+            habitId,
+            weekStartDate,
+            dayOfWeek: day,
+            completed: nextCompleted,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const addHabit = (payload: {
@@ -1460,9 +1901,12 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     category: RoutineCategoryId;
     targetDaysPerWeek: number;
   }) => {
+    const prevSnapshot = routineData;
+    const id = isCloudSession ? makeCloudUuid() : `dh-${Date.now()}`;
+    const order = routineData.dailyTasks.length + 1;
     const newHabit: DailyHabit = {
-      id: `dh-${Date.now()}`,
-      order: routineData.dailyTasks.length + 1,
+      id,
+      order,
       title: payload.title,
       category: payload.category,
       targetDaysPerWeek: payload.targetDaysPerWeek,
@@ -1480,52 +1924,141 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       ...prev,
       dailyTasks: [...prev.dailyTasks, newHabit],
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        `Adicionar hábito "${payload.title}"`,
+        () =>
+          syncApiRequest('/api/data/daily-habits', 'POST', {
+            id,
+            sortOrder: order,
+            title: payload.title,
+            category: payload.category,
+            targetDaysPerWeek: payload.targetDaysPerWeek,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const deleteHabit = (habitId: string) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Excluir hábito', (prev) => ({
       ...prev,
       dailyTasks: prev.dailyTasks.filter((h) => h.id !== habitId),
     }));
+
+    if (isCloudSession && isUuidString(habitId)) {
+      persistCloud(
+        'Excluir hábito',
+        () => syncApiRequest(`/api/data/daily-habits?id=${encodeURIComponent(habitId)}`, 'DELETE'),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const saveScheduleBlock = (block: ScheduleBlock) => {
-    mutateRoutine(`Salvar bloco "${block.title}"`, (prev) => {
-      const exists = prev.blocks.some((b) => b.id === block.id);
-      return {
-        ...prev,
-        blocks: exists
-          ? prev.blocks.map((b) => (b.id === block.id ? block : b))
-          : [...prev.blocks, block],
-      };
-    });
+    const prevSnapshot = routineData;
+    const exists = routineData.blocks.some((b) => b.id === block.id);
+    const normalizedBlock: ScheduleBlock =
+      !exists && isCloudSession && !isUuidString(block.id)
+        ? { ...block, id: makeCloudUuid() }
+        : block;
+
+    mutateRoutine(`Salvar bloco "${normalizedBlock.title}"`, (prev) => ({
+      ...prev,
+      blocks: exists
+        ? prev.blocks.map((b) => (b.id === normalizedBlock.id ? normalizedBlock : b))
+        : [...prev.blocks, normalizedBlock],
+    }));
+
+    if (isCloudSession) {
+      if (exists && isUuidString(normalizedBlock.id)) {
+        persistCloud(
+          `Atualizar bloco "${normalizedBlock.title}"`,
+          () =>
+            syncApiRequest('/api/data/schedule-blocks', 'PATCH', {
+              id: normalizedBlock.id,
+              day: normalizedBlock.day,
+              startTime: normalizedBlock.startTime,
+              durationSlots: normalizedBlock.durationSlots,
+              title: normalizedBlock.title,
+              category: normalizedBlock.category,
+              notes: normalizedBlock.notes ?? null,
+            }),
+          () => setRoutineData(prevSnapshot),
+        );
+      } else {
+        persistCloud(
+          `Criar bloco "${normalizedBlock.title}"`,
+          () =>
+            syncApiRequest('/api/data/schedule-blocks', 'POST', {
+              id: normalizedBlock.id,
+              day: normalizedBlock.day,
+              startTime: normalizedBlock.startTime,
+              durationSlots: normalizedBlock.durationSlots,
+              title: normalizedBlock.title,
+              category: normalizedBlock.category,
+              notes: normalizedBlock.notes ?? null,
+            }),
+          () => setRoutineData(prevSnapshot),
+        );
+      }
+    }
   };
 
   const deleteScheduleBlock = (blockId: string) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Excluir bloco da grade', (prev) => ({
       ...prev,
       blocks: prev.blocks.filter((b) => b.id !== blockId),
     }));
+
+    if (isCloudSession && isUuidString(blockId)) {
+      persistCloud(
+        'Excluir bloco da grade',
+        () => syncApiRequest(`/api/data/schedule-blocks?id=${encodeURIComponent(blockId)}`, 'DELETE'),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const updateRoutineCategory = (
     id: RoutineCategoryId,
     updates: { label: string; color: string },
   ) => {
+    const prevSnapshot = routineData;
+    const nextCategories = {
+      ...routineData.categories,
+      [id]: {
+        ...routineData.categories[id],
+        label: updates.label,
+        color: updates.color,
+      },
+    };
     mutateRoutine('Atualizar categoria da rotina', (prev) => ({
       ...prev,
-      categories: {
-        ...prev.categories,
-        [id]: {
-          ...prev.categories[id],
-          label: updates.label,
-          color: updates.color,
-        },
-      },
+      categories: nextCategories,
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar categoria da rotina',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            routineCategories: nextCategories,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const togglePlanItem = (planId: string, itemId: string) => {
+    const prevSnapshot = routineData;
+    const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
+    const targetItem = targetPlan?.items.find((i) => i.id === itemId);
+    const nextCompleted = targetItem ? !targetItem.completed : true;
+
     mutateRoutine('Alternar item do plano', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.map((plan) =>
@@ -1534,13 +2067,23 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
               ...plan,
               items: plan.items.map((item) =>
                 item.id === itemId
-                  ? { ...item, completed: !item.completed }
+                  ? { ...item, completed: nextCompleted }
                   : item,
               ),
             }
           : plan,
       ),
     }));
+
+    if (isCloudSession && targetPlan && isUuidString(itemId)) {
+      const endpoint =
+        targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
+      persistCloud(
+        'Alternar item do plano',
+        () => syncApiRequest(endpoint, 'PATCH', { id: itemId, completed: nextCompleted }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const addTrainingStudyPlan = (payload: {
@@ -1570,16 +2113,46 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteTrainingStudyPlan = (planId: string) => {
+    const prevSnapshot = routineData;
+    const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
     mutateRoutine('Excluir plano de treino/estudo', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.filter(
         (p) => p.id !== planId,
       ),
     }));
+
+    if (isCloudSession && targetPlan) {
+      const endpoint =
+        targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
+      const idsToDelete = targetPlan.items.map((i) => i.id).filter(isUuidString);
+      if (idsToDelete.length > 0) {
+        persistCloud(
+          'Excluir plano de treino/estudo',
+          () =>
+            Promise.all(
+              idsToDelete.map((itemId) =>
+                syncApiRequest(`${endpoint}?id=${encodeURIComponent(itemId)}`, 'DELETE'),
+              ),
+            ),
+          () => setRoutineData(prevSnapshot),
+        );
+      }
+    }
   };
 
-  const addPlanItem = (planId: string, name: string, details: string) => {
-    const itemId = `item-${Date.now()}`;
+  const addPlanItem = (
+    planId: string,
+    name: string,
+    details: string,
+    completed = false,
+  ) => {
+    const prevSnapshot = routineData;
+    const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
+    const itemId = isCloudSession ? makeCloudUuid() : `item-${Date.now()}`;
+    const trimmedName = name.trim();
+    const trimmedDetails = details.trim() || 'A executar';
+
     mutateRoutine('Adicionar item ao plano', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.map((plan) =>
@@ -1590,15 +2163,37 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                 ...plan.items,
                 {
                   id: itemId,
-                  name: name.trim(),
-                  details: details.trim() || 'A executar',
-                  completed: false,
+                  name: trimmedName,
+                  details: trimmedDetails,
+                  completed,
                 },
               ],
             }
           : plan,
       ),
     }));
+
+    if (isCloudSession && targetPlan) {
+      const endpoint =
+        targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
+      persistCloud(
+        'Adicionar item ao plano',
+        () =>
+          syncApiRequest(endpoint, 'POST', {
+            id: itemId,
+            planTitle: targetPlan.title,
+            ...(targetPlan.type !== 'ESTUDO' ? { planType: targetPlan.type } : {}),
+            scheduleDays: targetPlan.scheduleDays,
+            durationMinutes: targetPlan.durationMinutes,
+            focus: targetPlan.focus,
+            name: trimmedName,
+            details: trimmedDetails,
+            completed,
+            sortOrder: targetPlan.items.length,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const editPlanItem = (
@@ -1606,6 +2201,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     itemId: string,
     updates: { name: string; details: string },
   ) => {
+    const prevSnapshot = routineData;
+    const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
     mutateRoutine('Editar item do plano', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.map((plan) =>
@@ -1625,9 +2222,26 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           : plan,
       ),
     }));
+
+    if (isCloudSession && targetPlan && isUuidString(itemId)) {
+      const endpoint =
+        targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
+      persistCloud(
+        'Editar item do plano',
+        () =>
+          syncApiRequest(endpoint, 'PATCH', {
+            id: itemId,
+            name: updates.name.trim(),
+            details: updates.details.trim(),
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const deletePlanItem = (planId: string, itemId: string) => {
+    const prevSnapshot = routineData;
+    const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
     mutateRoutine('Excluir item do plano', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.map((plan) =>
@@ -1639,6 +2253,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           : plan,
       ),
     }));
+
+    if (isCloudSession && targetPlan && isUuidString(itemId)) {
+      const endpoint =
+        targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
+      persistCloud(
+        'Excluir item do plano',
+        () => syncApiRequest(`${endpoint}?id=${encodeURIComponent(itemId)}`, 'DELETE'),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const addPerformanceGoal = (payload: {
@@ -1649,24 +2273,31 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     unit: string;
     deadline: string;
   }) => {
-    const id = `pgoal-${Date.now()}`;
+    const prevSnapshot = routineData;
+    const id = isCloudSession ? makeCloudUuid() : `pgoal-${Date.now()}`;
+    const newGoal = {
+      id,
+      title: payload.title.trim(),
+      area: payload.area,
+      metricLabel: payload.metricLabel.trim() || 'Progresso',
+      currentValue: 0,
+      targetValue: Math.max(1, payload.targetValue || 1),
+      unit: payload.unit.trim() || 'un',
+      deadline: payload.deadline || '2026-12-31',
+      status: 'EM_ANDAMENTO' as const,
+    };
     mutateRoutine(`Criar meta "${payload.title}"`, (prev) => ({
       ...prev,
-      performanceGoals: [
-        ...prev.performanceGoals,
-        {
-          id,
-          title: payload.title.trim(),
-          area: payload.area,
-          metricLabel: payload.metricLabel.trim() || 'Progresso',
-          currentValue: 0,
-          targetValue: Math.max(1, payload.targetValue || 1),
-          unit: payload.unit.trim() || 'un',
-          deadline: payload.deadline || '2026-12-31',
-          status: 'EM_ANDAMENTO',
-        },
-      ],
+      performanceGoals: [...prev.performanceGoals, newGoal],
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        `Criar meta "${payload.title}"`,
+        () => syncApiRequest('/api/data/performance-goals', 'POST', newGoal),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const editPerformanceGoal = (
@@ -1679,6 +2310,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       deadline: string;
     },
   ) => {
+    const prevSnapshot = routineData;
     mutateRoutine(`Editar meta "${updates.title}"`, (prev) => ({
       ...prev,
       performanceGoals: prev.performanceGoals.map((goal) =>
@@ -1694,27 +2326,66 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             },
       ),
     }));
+
+    if (isCloudSession && isUuidString(goalId)) {
+      persistCloud(
+        `Editar meta "${updates.title}"`,
+        () =>
+          syncApiRequest('/api/data/performance-goals', 'PATCH', {
+            id: goalId,
+            title: updates.title.trim(),
+            metricLabel: updates.metricLabel.trim() || 'Progresso',
+            targetValue: Math.max(1, updates.targetValue || 1),
+            unit: updates.unit.trim() || 'un',
+            deadline: updates.deadline,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const deletePerformanceGoal = (goalId: string) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Excluir meta de performance', (prev) => ({
       ...prev,
       performanceGoals: prev.performanceGoals.filter((g) => g.id !== goalId),
     }));
+
+    if (isCloudSession && isUuidString(goalId)) {
+      persistCloud(
+        'Excluir meta de performance',
+        () => syncApiRequest(`/api/data/performance-goals?id=${encodeURIComponent(goalId)}`, 'DELETE'),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const updateScheduleHours = (startTime: TimeSlot, endTime: TimeSlot) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Ajustar horário da grade semanal', (prev) => ({
       ...prev,
       scheduleStartTime: startTime,
       scheduleEndTime: endTime,
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        'Ajustar horário da grade semanal',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            scheduleStartTime: startTime,
+            scheduleEndTime: endTime,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const updatePerformanceGoal = (
     goalId: string,
     updates: { currentValue: number; status: GoalStatus },
   ) => {
+    const prevSnapshot = routineData;
     mutateRoutine('Atualizar meta de performance', (prev) => ({
       ...prev,
       performanceGoals: prev.performanceGoals.map((goal) =>
@@ -1727,22 +2398,45 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           : goal,
       ),
     }));
+
+    if (isCloudSession && isUuidString(goalId)) {
+      persistCloud(
+        'Atualizar meta de performance',
+        () =>
+          syncApiRequest('/api/data/performance-goals', 'PATCH', {
+            id: goalId,
+            currentValue: updates.currentValue,
+            status: updates.status,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const toggleRoadmapMilestone = (phaseId: string, milestoneId: string) => {
+    const prevSnapshot = routineData;
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) =>
+              ms.id === milestoneId ? { ...ms, completed: !ms.completed } : ms,
+            ),
+          }
+        : phase,
+    );
     mutateRoutine('Alternar marco do roadmap', (prev) => ({
       ...prev,
-      roadmap: prev.roadmap.map((phase) =>
-        phase.id === phaseId
-          ? {
-              ...phase,
-              milestones: phase.milestones.map((ms) =>
-                ms.id === milestoneId ? { ...ms, completed: !ms.completed } : ms,
-              ),
-            }
-          : phase,
-      ),
+      roadmap: nextRoadmap,
     }));
+
+    if (isCloudSession) {
+      persistCloud(
+        'Alternar marco do roadmap',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', { roadmap: nextRoadmap }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const applyWeekTemplate = (templateId: string) => {
@@ -1786,17 +2480,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   // --- Preferences & Account Actions ---
 
   const toggleDashboardWidget = (widgetId: DashboardWidgetId) => {
-    setDashboardConfig((prev) => {
-      const next: DashboardConfig = {
-        ...prev,
-        widgets: {
-          ...prev.widgets,
-          [widgetId]: !prev.widgets[widgetId],
-        },
-      };
-      reportWrite(saveDashboardConfig(next, activeNamespace));
-      return next;
-    });
+    const prevSnapshot = dashboardConfig;
+    const next: DashboardConfig = {
+      ...dashboardConfig,
+      widgets: {
+        ...dashboardConfig.widgets,
+        [widgetId]: !dashboardConfig.widgets[widgetId],
+      },
+    };
+    setDashboardConfig(next);
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar widgets do dashboard',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', { dashboardConfig: next }),
+        () => setDashboardConfig(prevSnapshot),
+      );
+      return;
+    }
+    reportWrite(saveDashboardConfig(next, activeNamespace));
   };
 
   const changeDashboardChartType = <
@@ -1805,32 +2506,95 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     key: K,
     value: DashboardConfig['chartTypes'][K],
   ) => {
-    setDashboardConfig((prev) => {
-      const next: DashboardConfig = {
-        ...prev,
-        chartTypes: {
-          ...prev.chartTypes,
-          [key]: value,
-        },
-      };
-      reportWrite(saveDashboardConfig(next, activeNamespace));
-      return next;
-    });
+    const prevSnapshot = dashboardConfig;
+    const next: DashboardConfig = {
+      ...dashboardConfig,
+      chartTypes: {
+        ...dashboardConfig.chartTypes,
+        [key]: value,
+      },
+    };
+    setDashboardConfig(next);
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar gráficos do dashboard',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', { dashboardConfig: next }),
+        () => setDashboardConfig(prevSnapshot),
+      );
+      return;
+    }
+    reportWrite(saveDashboardConfig(next, activeNamespace));
+  };
+
+  const updateDashboardColors = (updates: {
+    seriesColors?: Partial<NonNullable<DashboardConfig['seriesColors']>>;
+    categoryColors?: Partial<NonNullable<DashboardConfig['categoryColors']>>;
+  }) => {
+    const prevSnapshot = dashboardConfig;
+    const next: DashboardConfig = {
+      ...dashboardConfig,
+      seriesColors: updates.seriesColors
+        ? { ...(dashboardConfig.seriesColors ?? {}), ...updates.seriesColors }
+        : dashboardConfig.seriesColors,
+      categoryColors: updates.categoryColors
+        ? { ...(dashboardConfig.categoryColors ?? {}), ...updates.categoryColors }
+        : dashboardConfig.categoryColors,
+    };
+    setDashboardConfig(next);
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar cores dos gráficos',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', { dashboardConfig: next }),
+        () => setDashboardConfig(prevSnapshot),
+      );
+      return;
+    }
+    reportWrite(saveDashboardConfig(next, activeNamespace));
   };
 
   const resetDashboard = () => {
+    const prevSnapshot = dashboardConfig;
+    if (isCloudSession) {
+      setDashboardConfig(DEFAULT_DASHBOARD_CONFIG);
+      persistCloud(
+        'Restaurar layout do dashboard',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            dashboardConfig: DEFAULT_DASHBOARD_CONFIG,
+          }),
+        () => setDashboardConfig(prevSnapshot),
+      );
+      return;
+    }
     setDashboardConfig(resetDashboardConfig(activeNamespace));
   };
 
   const updatePerformancePrefs = (updates: Partial<PerformancePreferences>) => {
-    setPerformancePrefs((prev) => {
-      const next = { ...prev, ...updates };
-      reportWrite(savePerformancePrefs(next, activeNamespace));
-      return next;
-    });
+    const prevSnapshot = performancePrefs;
+    const next = { ...performancePrefs, ...updates };
+    setPerformancePrefs(next);
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar regras e metas',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', updates),
+        () => setPerformancePrefs(prevSnapshot),
+      );
+      return;
+    }
+    reportWrite(savePerformancePrefs(next, activeNamespace));
   };
 
   const resetPerformance = () => {
+    const prevSnapshot = performancePrefs;
+    if (isCloudSession) {
+      setPerformancePrefs(DEFAULT_PERFORMANCE_PREFS);
+      persistCloud(
+        'Restaurar regras e metas',
+        () => syncApiRequest('/api/data/preferences', 'PATCH', DEFAULT_PERFORMANCE_PREFS),
+        () => setPerformancePrefs(prevSnapshot),
+      );
+      return;
+    }
     setPerformancePrefs(resetPerformancePrefs(activeNamespace));
   };
 
@@ -1847,11 +2611,36 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const updateAccountProfile = (updates: Partial<AccountProfile>) => {
-    setAccountProfile((prev) => {
-      const next = { ...prev, ...updates };
-      reportWrite(saveAccountProfile(next, activeNamespace));
-      return next;
-    });
+    const prevSnapshot = accountProfile;
+    const next = { ...accountProfile, ...updates };
+    setAccountProfile(next);
+    if (isCloudSession) {
+      const cloudPatch: Record<string, unknown> = {};
+      if (updates.displayName !== undefined && updates.displayName.trim()) {
+        cloudPatch.displayName = updates.displayName.trim();
+      }
+      if (updates.avatarInitials !== undefined && updates.avatarInitials.trim()) {
+        cloudPatch.avatarInitials = updates.avatarInitials.trim();
+      }
+      if (updates.timezone !== undefined) {
+        cloudPatch.timezone = updates.timezone;
+      }
+      if (updates.language !== undefined) {
+        cloudPatch.language = updates.language;
+      }
+      if (updates.avatarUrl !== undefined) {
+        cloudPatch.avatarUrl = updates.avatarUrl ?? null;
+      }
+      if (Object.keys(cloudPatch).length > 0) {
+        persistCloud(
+          'Atualizar perfil',
+          () => syncApiRequest('/api/data/preferences', 'PATCH', cloudPatch),
+          () => setAccountProfile(prevSnapshot),
+        );
+      }
+      return;
+    }
+    reportWrite(saveAccountProfile(next, activeNamespace));
   };
 
   const entitlements = getEntitlements(planSubscription);
@@ -1870,6 +2659,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     scopeIds: string[],
     state: string,
   ) => {
+    if (!isLocalDemoAllowed()) return;
     const nextSession = beginSignIn(authSession, provider, scopeIds, state);
     setAuthSession(nextSession);
     reportWrite(saveAuthSession(nextSession));
@@ -1878,6 +2668,9 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const completeOAuthSignIn = (
     input: SignInCallbackInput & { name?: string },
   ): { ok: boolean; error?: string } => {
+    if (!isLocalDemoAllowed()) {
+      return { ok: false, error: 'Modo local desabilitado neste ambiente.' };
+    }
     const res = completeSignIn(authSession, input);
     setAuthSession(res.session);
     reportWrite(saveAuthSession(res.session));
@@ -1888,20 +2681,29 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     const nextNs = getNamespaceFromSession(res.session);
     loadNamespaceState(nextNs);
 
+    const existingProfile = loadAccountProfile(nextNs);
+    const hasCustomName =
+      existingProfile.displayName.trim().length > 0 &&
+      existingProfile.displayName !== DEFAULT_ACCOUNT_PROFILE.displayName;
     const derivedName =
       input.name?.trim() ||
-      res.session.email
-        .split('@')[0]
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-    const initials = derivedName
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() ?? '')
-      .join('');
+      (hasCustomName
+        ? existingProfile.displayName
+        : res.session.email
+            .split('@')[0]
+            .replace(/[._-]+/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase()));
+    const initials =
+      hasCustomName && !input.name?.trim()
+        ? existingProfile.avatarInitials
+        : derivedName
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() ?? '')
+            .join('');
 
     const nextProfile: AccountProfile = {
-      ...loadAccountProfile(nextNs),
+      ...existingProfile,
       displayName: derivedName,
       avatarInitials: initials || 'LF',
     };
@@ -1915,6 +2717,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         res.session.grantedScopes,
       );
       if (grants.length > 0) {
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + 60 * 60 * 1000).toISOString();
         setIntegrationsDraft((prev) => {
           const nextConns = { ...prev.connections };
           for (const g of grants) {
@@ -1925,7 +2729,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
               requestedScopes: g.scopes,
               grantedScopes: g.scopes,
               accountEmail: res.session.email,
-              connectedAt: new Date().toISOString(),
+              connectedAt: now.toISOString(),
+              expiresAt,
               simulated: true,
             };
           }
@@ -1946,6 +2751,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const loginAsDemo = () => {
+    if (!isLocalDemoAllowed()) return;
     const nextSession = createDemoSession();
     setAuthSession(nextSession);
     reportWrite(saveAuthSession(nextSession));
@@ -1953,6 +2759,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    if (isCloudSession) {
+      void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {
+        // ignora erro de rede ao encerrar sessão
+      });
+    }
     const nextSession: AuthSession = {
       mode: 'signed_out',
       email: '',
@@ -1984,14 +2795,29 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     id: K,
     updates: Partial<IntegrationPrefsMap[K]>,
   ) => {
-    setIntegrationsDraft((prev) => {
-      const next: IntegrationsDraftConfig = {
-        ...prev,
-        [id]: { ...prev[id], ...updates },
-      };
-      reportWrite(saveIntegrationsDraft(next, activeNamespace));
-      return next;
-    });
+    const prevSnapshot = integrationsDraft;
+    const next: IntegrationsDraftConfig = {
+      ...integrationsDraft,
+      [id]: { ...integrationsDraft[id], ...updates },
+    };
+    setIntegrationsDraft(next);
+    if (isCloudSession) {
+      persistCloud(
+        'Atualizar preferências de integração',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            integrationPrefs: {
+              calendar: next.calendar,
+              email: next.email,
+              reminders: next.reminders,
+              ai: next.ai,
+            },
+          }),
+        () => setIntegrationsDraft(prevSnapshot),
+      );
+      return;
+    }
+    reportWrite(saveIntegrationsDraft(next, activeNamespace));
   };
 
   const resetIntegrations = () => {
@@ -2075,8 +2901,9 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     setDashboardConfig(resetDashboardConfig(activeNamespace));
     setPerformancePrefs(resetPerformancePrefs(activeNamespace));
     setAccountProfile(resetAccountProfile(activeNamespace));
-    setAuthSession(resetAuthSession());
     setIntegrationsDraft(resetIntegrationsDraft(activeNamespace));
+    setPlanSubscription(resetPlanSubscription(activeNamespace));
+    setLastActionNotice('Dados locais restaurados para o padrão.');
   };
 
   const importExcelResult = (
@@ -2135,6 +2962,28 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       if (backup.data.dashboardConfig) {
         setDashboardConfig(backup.data.dashboardConfig);
         reportWrite(saveDashboardConfig(backup.data.dashboardConfig, activeNamespace));
+      }
+      if (backup.data.accountProfile) {
+        const bp = backup.data.accountProfile;
+        const restoredProfile: AccountProfile = {
+          displayName:
+            typeof bp.displayName === 'string' && bp.displayName.trim()
+              ? bp.displayName.trim()
+              : accountProfile.displayName,
+          avatarInitials:
+            typeof bp.avatarInitials === 'string' && bp.avatarInitials.trim()
+              ? bp.avatarInitials.trim().slice(0, 3).toUpperCase()
+              : accountProfile.avatarInitials,
+          avatarDataUrl: isSafeAvatarSrc(bp.avatarDataUrl) ? bp.avatarDataUrl : undefined,
+          avatarUrl: isSafeAvatarSrc(bp.avatarUrl) ? bp.avatarUrl : undefined,
+          timezone:
+            typeof bp.timezone === 'string' && bp.timezone.trim()
+              ? bp.timezone
+              : accountProfile.timezone,
+          currency: 'BRL',
+        };
+        setAccountProfile(restoredProfile);
+        reportWrite(saveAccountProfile(restoredProfile, activeNamespace));
       }
     } else {
       const merged = mergeBackupData({ financeData, routineData }, backup);
@@ -2263,10 +3112,14 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
 
         toggleDashboardWidget,
         changeDashboardChartType,
+        updateDashboardColors,
         resetDashboard,
         updatePerformancePrefs,
         resetPerformance,
         isHydrated,
+        isCloudSession,
+        isSyncingCloud,
+        reloadFromCloud: hydrateFromCloud,
         accountProfile,
         authSession,
         activeNamespace,

@@ -21,13 +21,17 @@ import {
   Sparkles,
   Sun,
   Undo2,
+  X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Kbd } from '@/components/ui/Kbd';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
+import { isLocalDemoAllowed } from '@/lib/demoMode';
 import { getCurrentMonthKey, getMonthLabel, shiftMonthKey } from '@/lib/months';
+import type { FeatureId } from '@/lib/plans';
 import {
   applySearchEntitlements,
   buildSearchIndex,
@@ -36,7 +40,7 @@ import {
   type SearchEntry,
   type SearchEntryKind,
 } from '@/lib/search';
-import type { FeatureId } from '@/lib/plans';
+import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
 import type { MonthKey } from '@/types/finance';
 import { MAIN_NAV, SETTINGS_NAV } from './navigation';
 
@@ -65,11 +69,12 @@ const ROUTE_ICONS = new Map<string, LucideIcon>(
 
 export function CommandPalette() {
   const { isCommandPaletteOpen } = useLifeOs();
-  // Montado a cada abertura: busca e seleção começam zeradas
-  return isCommandPaletteOpen ? <CommandPaletteDialog /> : null;
+  const { shouldRender, isVisible } = useAnimatedPresence(isCommandPaletteOpen, 190);
+  if (!shouldRender || typeof document === 'undefined') return null;
+  return createPortal(<CommandPaletteDialog isVisible={isVisible} />, document.body);
 }
 
-function CommandPaletteDialog() {
+function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -86,34 +91,106 @@ function CommandPaletteDialog() {
     density,
     setDensity,
     theme,
-    toggleTheme,
+    setTheme,
     canUndo,
     lastUndoLabel,
     undo,
     openPlanMonth,
     entitlements,
-    setAssistantOpen,
   } = useLifeOs();
 
+  const isCurrentlyDark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('dark'));
+
   useEffect(() => {
-    inputRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => {
+      window.clearTimeout(t);
+      document.body.style.overflow = prevOverflow;
+    };
   }, []);
 
   const nextMonth = shiftMonthKey(selectedMonthKey, 1);
   const todayMonth = getCurrentMonthKey();
+  const allowDemoActions = isLocalDemoAllowed();
 
   const index = useMemo(() => {
     const actions: SearchEntry[] = [
-      { id: 'act-assistant', kind: 'action', actionId: 'assistant', title: entitlements.can('aiAssistant') ? 'Abrir Assistente / Planejador IA' : 'Assistente IA (ativar add-on)', subtitle: 'Sugestões com prévia, aplicar em 1 clique e desfazer', keywords: 'ia ai copiloto sugestões planejar automação' },
-      { id: 'act-plan', kind: 'action', actionId: 'plan', title: 'Trocar plano de teste', subtitle: 'Finanças, Rotina, Completo e IA & Automações', keywords: 'plano upgrade assinatura recursos' },
-      { id: 'act-quick-add', kind: 'action', actionId: 'quick-add', title: 'Captura rápida (Smart Quick Add)', subtitle: 'Ex.: "almoço 35 vr"', keywords: 'novo adicionar lançamento' },
+      {
+        id: 'act-assistant',
+        kind: 'action',
+        actionId: 'assistant',
+        title: entitlements.can('aiAssistant')
+          ? 'Abrir Assistente IA'
+          : 'Assistente IA (ativar add-on)',
+        subtitle: 'Pergunte sobre seus dados ou proponha ações com prévia',
+        keywords: 'ia ai copiloto sugestões planejar automação',
+      },
+      {
+        id: 'act-quick-add',
+        kind: 'action',
+        actionId: 'quick-add',
+        title: 'Captura rápida (Smart Quick Add)',
+        subtitle: 'Ex.: "almoço 35 vr" ou "aporte 500 reserva"',
+        keywords: 'novo adicionar lançamento',
+      },
+      {
+        id: 'act-today',
+        kind: 'action',
+        actionId: 'today',
+        title: `Ir para o mês atual (${getMonthLabel(todayMonth)})`,
+        keywords: 'hoje atual',
+      },
+      {
+        id: 'act-plan-next',
+        kind: 'action',
+        actionId: 'plan-next',
+        title: `Planejar ${getMonthLabel(nextMonth)}`,
+        subtitle: 'Criar mês futuro por recorrências ou template',
+        keywords: 'planejar criar mês futuro próximo orçamento',
+      },
       ...(canUndo
-        ? [{ id: 'act-undo', kind: 'action' as const, actionId: 'undo', title: `Desfazer: ${lastUndoLabel ?? 'última ação'}`, keywords: 'voltar ctrl z' }]
+        ? [
+            {
+              id: 'act-undo',
+              kind: 'action' as const,
+              actionId: 'undo',
+              title: `Desfazer: ${lastUndoLabel ?? 'última ação'}`,
+              keywords: 'voltar ctrl z',
+            },
+          ]
         : []),
-      { id: 'act-theme', kind: 'action', actionId: 'theme', title: `Mudar para tema ${theme === 'dark' ? 'claro' : 'escuro'}`, keywords: 'tema dark light aparência' },
-      { id: 'act-density', kind: 'action', actionId: 'density', title: `Densidade ${density === 'comfortable' ? 'compacta' : 'confortável'}`, keywords: 'aparência espaçamento' },
-      { id: 'act-plan-next', kind: 'action', actionId: 'plan-next', title: `Planejar ${getMonthLabel(nextMonth)}`, subtitle: 'Criar mês futuro do zero, por recorrências ou template', keywords: 'planejar criar mês futuro próximo orçamento' },
-      { id: 'act-today', kind: 'action', actionId: 'today', title: `Ir para o mês atual (${getMonthLabel(todayMonth)})`, keywords: 'hoje atual' },
+      {
+        id: 'act-theme',
+        kind: 'action',
+        actionId: 'theme',
+        title: isCurrentlyDark ? 'Mudar para tema claro' : 'Mudar para tema escuro',
+        keywords: 'tema dark light aparência modo claro escuro',
+      },
+      {
+        id: 'act-density',
+        kind: 'action',
+        actionId: 'density',
+        title: density === 'comfortable' ? 'Densidade compacta' : 'Densidade confortável',
+        keywords: 'aparência espaçamento',
+      },
+      ...(allowDemoActions
+        ? [
+            {
+              id: 'act-plan',
+              kind: 'action' as const,
+              actionId: 'plan',
+              title: 'Trocar plano (modo dev)',
+              subtitle: 'Finanças, Rotina, Completo e IA & Automações',
+              keywords: 'plano upgrade assinatura recursos',
+            },
+          ]
+        : []),
     ];
     const months: SearchEntry[] = [];
     for (let delta = -12; delta <= 13; delta += 1) {
@@ -124,7 +201,12 @@ function CommandPaletteDialog() {
         id: `month-${key}`,
         kind: 'month',
         title: getMonthLabel(key),
-        subtitle: count > 0 ? `${count} lançamentos` : rec?.planned ? 'Planejado, sem lançamentos' : 'Sem dados',
+        subtitle:
+          count > 0
+            ? `${count} lançamentos`
+            : rec?.planned
+              ? 'Planejado, sem lançamentos'
+              : 'Sem dados',
         monthKey: key,
         keywords: key,
       });
@@ -134,13 +216,27 @@ function CommandPaletteDialog() {
       entitlements.can,
       ACTION_FEATURES,
     );
-  }, [financeData, routineData, canUndo, lastUndoLabel, theme, density, nextMonth, todayMonth, entitlements]);
+  }, [
+    financeData,
+    routineData,
+    canUndo,
+    lastUndoLabel,
+    isCurrentlyDark,
+    density,
+    nextMonth,
+    todayMonth,
+    entitlements,
+    allowDemoActions,
+  ]);
 
   const results = useMemo(() => filterSearchEntries(index, query, 60), [index, query]);
 
   // Agrupa preservando a ordem de relevância
   const grouped = useMemo(() => {
-    const groups: Array<{ kind: SearchEntryKind; items: Array<{ entry: SearchEntry; flatIndex: number }> }> = [];
+    const groups: Array<{
+      kind: SearchEntryKind;
+      items: Array<{ entry: SearchEntry; flatIndex: number }>;
+    }> = [];
     results.forEach((entry, flatIndex) => {
       let group = groups.find((g) => g.kind === entry.kind);
       if (!group) {
@@ -153,7 +249,10 @@ function CommandPaletteDialog() {
   }, [results]);
 
   // Ordem visual = ordem dos grupos
-  const visualOrder = useMemo(() => grouped.flatMap((g) => g.items.map((i) => i.flatIndex)), [grouped]);
+  const visualOrder = useMemo(
+    () => grouped.flatMap((g) => g.items.map((i) => i.flatIndex)),
+    [grouped],
+  );
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
@@ -166,15 +265,15 @@ function CommandPaletteDialog() {
     close();
     // Item fora do plano: leva à tela de planos em vez de abrir algo bloqueado
     if (entry.lockedFeature && entry.actionId !== 'assistant') {
-      router.push('/configuracoes/plano');
+      router.push('/settings/plan');
       return;
     }
     switch (entry.actionId) {
       case 'assistant':
-        setAssistantOpen(true);
+        router.push('/assistant');
         return;
       case 'plan':
-        router.push('/configuracoes/plano');
+        router.push('/settings/plan');
         return;
       case 'quick-add':
         setQuickAddOpen(true);
@@ -183,7 +282,7 @@ function CommandPaletteDialog() {
         undo();
         return;
       case 'theme':
-        toggleTheme();
+        setTheme(isCurrentlyDark ? 'light' : 'dark');
         return;
       case 'density':
         setDensity(density === 'comfortable' ? 'compact' : 'comfortable');
@@ -197,7 +296,7 @@ function CommandPaletteDialog() {
     }
     if (entry.monthKey) setSelectedMonthKey(entry.monthKey as MonthKey);
     if (entry.href) router.push(entry.href);
-    else if (entry.kind === 'month') router.push('/financeiro');
+    else if (entry.kind === 'month') router.push('/finances');
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -223,7 +322,7 @@ function CommandPaletteDialog() {
 
   const iconFor = (entry: SearchEntry): LucideIcon => {
     if (entry.kind === 'route' && entry.href) return ROUTE_ICONS.get(entry.href) ?? FileText;
-    if (entry.actionId === 'theme') return theme === 'dark' ? Sun : Moon;
+    if (entry.actionId === 'theme') return isCurrentlyDark ? Sun : Moon;
     if (entry.actionId === 'undo') return Undo2;
     if (entry.actionId === 'density') return Rows3;
     if (entry.actionId === 'plan-next') return CalendarPlus;
@@ -234,46 +333,124 @@ function CommandPaletteDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-start justify-center px-3 pt-[10vh] sm:px-4 sm:pt-[14vh]" onKeyDown={onKeyDown}>
-      <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] animate-fade-in" onClick={close} aria-hidden="true" />
+    <div
+      className={cn(
+        'fixed inset-0 z-[70] flex items-end justify-center sm:items-start sm:px-4 sm:pt-[14vh]',
+        !isVisible && 'pointer-events-none',
+      )}
+      onKeyDown={onKeyDown}
+    >
+      {/* Backdrop com blur suave */}
+      <div
+        className={cn(
+          'fixed inset-0 bg-slate-950/50 backdrop-blur-sm transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible ? 'opacity-100' : 'opacity-0',
+        )}
+        onClick={close}
+        aria-hidden="true"
+      />
+
+      {/* Sheet limpa no mobile (< sm) / modal centralizado no desktop */}
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Busca global e comandos"
-        className="relative z-10 flex max-h-[75vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl animate-fade-in"
+        className={cn(
+          'relative z-10 flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-b-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[72dvh] sm:max-w-xl sm:rounded-2xl sm:border-b sm:pb-0',
+          'transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible
+            ? 'translate-y-0 scale-100 opacity-100'
+            : 'translate-y-4 scale-[0.98] opacity-0 sm:translate-y-2',
+        )}
       >
-        <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] px-4">
-          <Search className="h-4.5 w-4.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+        {/* Alça sutil no mobile sheet */}
+        <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        </div>
+
+        {/* Barra de busca limpa (sem focus ring azul nativo no input) */}
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 transition-colors focus-within:border-[var(--border-strong)]">
+          <Search
+            className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+            aria-hidden="true"
+          />
           <input
             ref={inputRef}
             type="text"
             role="combobox"
             aria-expanded="true"
             aria-controls="command-results"
-            aria-activedescendant={results[activeIndex] ? `cmd-${results[activeIndex].id}` : undefined}
+            aria-activedescendant={
+              results[activeIndex] ? `cmd-${results[activeIndex].id}` : undefined
+            }
+            data-no-focus-ring="true"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder="Buscar páginas, lançamentos, metas, tarefas, hábitos ou ações…"
-            className="h-12 w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            placeholder="Buscar ou executar uma ação…"
+            className="h-13 w-full border-0 bg-transparent text-sm text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none sm:h-12"
           />
-          <button type="button" onClick={close} className="shrink-0" aria-label="Fechar busca">
+
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
+              aria-label="Limpar busca"
+              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {/* Mobile: botão Cancelar limpo */}
+          <button
+            type="button"
+            onClick={close}
+            className="shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] sm:hidden"
+          >
+            Cancelar
+          </button>
+
+          {/* Desktop: tecla Esc */}
+          <button
+            type="button"
+            onClick={close}
+            className="hidden shrink-0 cursor-pointer sm:inline-flex"
+            aria-label="Fechar busca"
+          >
             <Kbd>Esc</Kbd>
           </button>
         </div>
 
-        <div ref={listRef} id="command-results" role="listbox" className="flex-1 overflow-y-auto p-2">
+        {/* Lista de resultados com scroll fluido e scrollbar fina */}
+        <div
+          ref={listRef}
+          id="command-results"
+          role="listbox"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain touch-pan-y px-2.5 pb-4 pt-3 sm:px-3"
+        >
           {results.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center">
-              <Search className="h-5 w-5 text-[var(--text-muted)]" aria-hidden="true" />
-              <p className="text-sm text-[var(--text-secondary)]">Nada encontrado para “{query}”.</p>
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                <Search className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                Nenhum resultado para “{query}”
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Tente buscar por uma página, mês, lançamento ou ação.
+              </p>
             </div>
           ) : (
             grouped.map((group) => (
-              <div key={group.kind} className="pb-1.5">
-                <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <div key={group.kind} className="space-y-0.5">
+                <p className="px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   {SEARCH_GROUP_LABELS[group.kind]}
                 </p>
                 {group.items.map(({ entry, flatIndex }) => {
@@ -290,29 +467,42 @@ function CommandPaletteDialog() {
                       onMouseMove={() => setActiveIndex(flatIndex)}
                       onClick={() => run(entry)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors',
-                        active ? 'bg-cyan-500/12' : 'hover:bg-[var(--bg-elevated)]',
+                        'flex min-h-[46px] w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors sm:min-h-[42px]',
+                        active
+                          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
                       )}
                     >
                       <span
                         className={cn(
-                          'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1',
+                          'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border',
                           entry.kind === 'income'
-                            ? 'bg-emerald-500/10 text-emerald-600 ring-emerald-500/20 dark:text-emerald-300'
+                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
                             : entry.kind === 'expense'
-                              ? 'bg-rose-500/10 text-rose-600 ring-rose-500/20 dark:text-rose-300'
-                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] ring-[var(--border-subtle)]',
+                              ? 'border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                              : entry.actionId === 'assistant'
+                                ? 'border-violet-500/20 bg-violet-500/10 text-violet-600 dark:text-violet-300'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]',
                         )}
                       >
                         <Icon className="h-4 w-4" aria-hidden="true" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-[var(--text-primary)]">{entry.title}</span>
+                        <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
+                          {entry.title}
+                        </span>
                         {entry.subtitle && (
-                          <span className="block truncate text-xs text-[var(--text-muted)] tabular-nums">{entry.subtitle}</span>
+                          <span className="block truncate text-xs text-[var(--text-muted)] tabular-nums">
+                            {entry.subtitle}
+                          </span>
                         )}
                       </span>
-                      {active && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />}
+                      {active && (
+                        <CornerDownLeft
+                          className="hidden h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:block"
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
                   );
                 })}
@@ -321,11 +511,18 @@ function CommandPaletteDialog() {
           )}
         </div>
 
+        {/* Rodapé de atalhos apenas no desktop */}
         <div className="hidden items-center gap-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2 text-[11px] text-[var(--text-muted)] sm:flex">
-          <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> navegar</span>
-          <span className="flex items-center gap-1"><Kbd>↵</Kbd> abrir</span>
-          <span className="flex items-center gap-1"><Kbd>/</Kbd> buscar</span>
-          <span className="flex items-center gap-1"><Kbd>⌘J</Kbd> captura rápida</span>
+          <span className="flex items-center gap-1">
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd> navegar
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>↵</Kbd> abrir
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>⌘J</Kbd> captura rápida
+          </span>
           <span className="ml-auto tabular-nums">{results.length} resultados</span>
         </div>
       </div>
