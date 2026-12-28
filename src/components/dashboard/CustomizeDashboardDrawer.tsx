@@ -3,6 +3,8 @@
 import { ChartColumn, Eye, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { cn } from '@/lib/cn';
+import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
 import type {
   AnnualEvolutionChartType,
   BudgetHealthChartType,
@@ -29,11 +31,6 @@ const WIDGET_META: {
   title: string;
   description: string;
 }[] = [
-  {
-    id: 'kpis',
-    title: 'KPIs & Comparativo Mensal',
-    description: 'Entradas, Saídas, Sobra, Reservas/Metas e variação vs. mês anterior.',
-  },
   {
     id: 'budgetHealth',
     title: 'Restante para Gastar / Saúde do Orçamento',
@@ -96,6 +93,8 @@ export function CustomizeDashboardDrawer({
   onChangeChartType,
   onResetLayout,
 }: CustomizeDashboardDrawerProps) {
+  const { shouldRender, isVisible } = useAnimatedPresence(isOpen, 220);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -105,12 +104,15 @@ export function CustomizeDashboardDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen || typeof document === 'undefined') return null;
+  if (!shouldRender || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className={cn('fixed inset-0 z-50 flex justify-end', !isVisible && 'pointer-events-none')}>
       <div
-        className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+        className={cn(
+          'fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible ? 'opacity-100' : 'opacity-0',
+        )}
         onClick={onClose}
         aria-hidden="true"
       />
@@ -118,7 +120,11 @@ export function CustomizeDashboardDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Personalizar Dashboard"
-        className="relative z-10 flex h-dvh w-full max-w-md flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl"
+        className={cn(
+          'relative z-10 flex h-dvh w-full max-w-md flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl',
+          'transition-transform duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible ? 'translate-x-0' : 'translate-x-full',
+        )}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
           <div>
@@ -190,8 +196,10 @@ export function CustomizeDashboardDrawer({
                 value={config.chartTypes.budgetHealth}
                 options={[
                   { value: 'donut', label: 'Rosca' },
+                  { value: 'pie', label: 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
                   { value: 'bar', label: 'Barra' },
-                  { value: 'kpi', label: 'Cartão KPI' },
+                  { value: 'kpi', label: 'KPI' },
                 ]}
                 onChange={(v) => onChangeChartType('budgetHealth', v)}
               />
@@ -206,6 +214,8 @@ export function CustomizeDashboardDrawer({
                 options={[
                   { value: 'bar', label: 'Barras' },
                   { value: 'donut', label: 'Rosca' },
+                  { value: 'pie', label: 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
                   { value: 'column', label: 'Colunas' },
                 ]}
                 onChange={(v) => onChangeChartType('paymentMethods', v)}
@@ -220,6 +230,8 @@ export function CustomizeDashboardDrawer({
                 value={config.chartTypes.categoryAllocation}
                 options={[
                   { value: 'donut', label: 'Rosca' },
+                  { value: 'pie', label: 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
                   { value: 'bar', label: 'Barras' },
                   { value: 'column', label: 'Colunas' },
                 ]}
@@ -231,32 +243,15 @@ export function CustomizeDashboardDrawer({
               <span className="text-xs font-medium text-[var(--text-primary)]">
                 Evolução anual (Jan–Dez)
               </span>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-1">
-                {(
-                  [
-                    { value: 'column', label: 'Colunas' },
-                    { value: 'line', label: 'Linhas' },
-                  ] as { value: AnnualEvolutionChartType; label: string }[]
-                ).map((opt) => {
-                  const active = opt.value === config.chartTypes.annualEvolution;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() =>
-                        onChangeChartType('annualEvolution', opt.value)
-                      }
-                      className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-                        active
-                          ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedOption<AnnualEvolutionChartType>
+                value={config.chartTypes.annualEvolution}
+                options={[
+                  { value: 'column', label: 'Colunas' },
+                  { value: 'line', label: 'Linhas' },
+                  { value: 'area', label: 'Área' },
+                ]}
+                onChange={(v) => onChangeChartType('annualEvolution', v)}
+              />
             </div>
           </div>
         </div>

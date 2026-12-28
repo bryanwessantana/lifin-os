@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { computeCenterCrop, deriveInitials, isSafeAvatarSrc, validateAvatarFile } from './avatar';
+import { calculateWeeklyRoutineMetrics } from './calculations';
 import { createEmptyFinanceYearData, createEmptyRoutineWeekData } from './emptyState';
 import {
   calculateFinanceRouteMetrics,
   calculateGoalVelocity,
   calculateRoutineRouteMetrics,
   estimateStorageUsage,
+  roundPercentagesTo100,
 } from './metrics';
 import {
   buildPlannedMonthEntries,
@@ -22,6 +24,8 @@ import {
   completeAuthorization,
   createPkceChallenge,
   generateRandomToken,
+  getRequiredScopeIds,
+  isConnectionExpired,
   isUsable,
   sanitizeConnection,
   startAuthorization,
@@ -147,6 +151,48 @@ describe('Métricas por rota', () => {
     assert.equal(m.pendingAmount, 900);
     assert.equal(m.paidPercent, 74.3);
     assert.equal(m.pendingCount, 1);
+    assert.equal(
+      m.fixedRoundedPercent + m.variableRoundedPercent + m.goalsRoundedPercent,
+      100,
+    );
+  });
+
+  it('arredonda percentuais de Fixos · Variáveis · Metas sempre somando 100% quando há despesas', () => {
+    // Caso 0% · 34.5% · 65.5% -> sem ajuste daria 0 + 35 + 66 = 101%
+    assert.deepEqual(roundPercentagesTo100([0, 69, 131]), [0, 35, 65]);
+    assert.deepEqual(roundPercentagesTo100([0, 1070, 2027]), [0, 35, 65]);
+    assert.deepEqual(roundPercentagesTo100([100, 100, 100]), [34, 33, 33]);
+    assert.deepEqual(roundPercentagesTo100([0, 0, 0]), [0, 0, 0]);
+
+    const data = createEmptyFinanceYearData(2026);
+    data.months['2026-12'].expenses = [
+      { id: 'v1', monthKey: '2026-12', description: 'Lazer', category: 'Lazer', amount: 69, dueDate: '2026-12-10', paymentMethod: 'Crédito', status: 'PAGO', isPlanned: false, isFixed: false },
+      { id: 'g1', monthKey: '2026-12', description: 'Viagem', category: 'Reserva / Metas', amount: 131, dueDate: '2026-12-10', paymentMethod: 'Pix', status: 'PAGO', isPlanned: false, isFixed: false },
+    ];
+    const m = calculateFinanceRouteMetrics(data.months['2026-12']);
+    assert.equal(m.fixedRoundedPercent, 0);
+    assert.equal(m.variableRoundedPercent, 35);
+    assert.equal(m.goalsRoundedPercent, 65);
+    assert.equal(
+      m.fixedRoundedPercent + m.variableRoundedPercent + m.goalsRoundedPercent,
+      100,
+    );
+  });
+
+  it('calcula o índice combinado semanal respeitando os pesos configurados', () => {
+    const routine = createEmptyRoutineWeekData();
+    routine.weeklyTasks = [
+      { id: 't1', title: 'Task 1', category: 'ESTUDOS', targetCount: 1, completedCount: 1, progressPercent: 100, isCompleted: true, priority: 'ALTA' },
+      { id: 't2', title: 'Task 2', category: 'ESTUDOS', targetCount: 2, completedCount: 1, progressPercent: 50, isCompleted: false, priority: 'MEDIA' },
+    ]; // 75%
+    routine.dailyTasks = [
+      { id: 'h1', order: 1, title: 'Hábito', category: 'TREINO_SAUDE', targetDaysPerWeek: 7, days: { SEG: true, TER: true, QUA: true, QUI: true, SEX: false, SAB: false, DOM: false } },
+    ]; // 57.1%
+
+    const equal = calculateWeeklyRoutineMetrics(routine.weeklyTasks, routine.dailyTasks);
+    const weighted = calculateWeeklyRoutineMetrics(routine.weeklyTasks, routine.dailyTasks, { weekly: 60, daily: 40 });
+    assert.equal(equal.combinedIndex, 66.1);
+    assert.equal(weighted.combinedIndex, 67.8);
   });
 
   it('calcula aderência, sequência e horas por categoria da rotina', () => {
@@ -202,7 +248,7 @@ describe('Busca global', () => {
     const results = filterSearchEntries(index, 'salario dez');
     assert.ok(results.some((r) => r.kind === 'income' && r.monthKey === '2026-12'));
     const routes = filterSearchEntries(index, 'integra');
-    assert.equal(routes[0].href, '/configuracoes/integracoes');
+    assert.equal(routes[0].href, '/settings/integrations');
   });
 });
 
@@ -246,6 +292,23 @@ describe('Fluxo OAuth (simulado)', () => {
     assert.equal(c.status, 'disconnected');
     assert.deepEqual(c.grantedScopes, []);
     assert.equal('endpointOrKeyDraft' in c, false);
+  });
+
+  it('detecta expiração de token e retorna apenas escopos mínimos por integração', () => {
+    assert.deepEqual(getRequiredScopeIds('calendar'), ['calendar.read']);
+    assert.deepEqual(getRequiredScopeIds('email'), ['email.send']);
+    assert.deepEqual(getRequiredScopeIds('reminders'), ['tasks.read']);
+    assert.deepEqual(getRequiredScopeIds('ai'), ['ai.inference']);
+
+    const pending = startAuthorization('calendar', 'google', ['calendar.read'], 'st1');
+    const connected = completeAuthorization(
+      pending,
+      'calendar',
+      { state: 'st1', grantedScopeIds: ['calendar.read'], accountEmail: 'u@gmail.com' },
+      new Date('2026-12-01T10:00:00Z'),
+    );
+    assert.equal(isConnectionExpired(connected, new Date('2026-12-01T10:30:00Z')), false);
+    assert.equal(isConnectionExpired(connected, new Date('2026-12-01T11:00:00Z')), true);
   });
 });
 

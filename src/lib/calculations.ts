@@ -327,12 +327,14 @@ export function calculateCombinedWeeklyIndex(
 export function calculateWeeklyRoutineMetrics(
   weeklyTasks: WeeklyTask[],
   dailyTasks: DailyHabit[],
+  weights: { weekly: number; daily: number } = { weekly: 0.5, daily: 0.5 },
 ): WeeklyRoutineMetrics {
   const weeklyTasksPercent = calculateWeeklyTasksPercent(weeklyTasks);
   const dailyTasksAveragePercent = calculateDailyTasksWeeklyAverage(dailyTasks);
   const combinedIndex = calculateCombinedWeeklyIndex(
     weeklyTasksPercent,
     dailyTasksAveragePercent,
+    weights,
   );
 
   return {

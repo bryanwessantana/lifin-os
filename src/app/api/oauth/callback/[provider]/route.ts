@@ -1,38 +1,444 @@
+import { and, eq } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
+import { db, isDatabaseConfigured } from '@/db';
+import {
+  accounts,
+  integrationConnections,
+  subscriptions,
+  userPreferences,
+  users,
+} from '@/db/schema';
+import { getAuthCallbackPath, getIntegrationGrants } from '@/lib/authProviders';
+import { deriveInitials, isSafeAvatarSrc } from '@/lib/avatar';
+import {
+  clearOAuthTransactionCookie,
+  createSession,
+  getSession,
+  isRequestSecure,
+  readOAuthTransactionCookie,
+  sanitizeNextPath,
+  setSessionCookie,
+  timingSafeEqualStrings,
+} from '@/lib/server/auth';
+import { encryptSecret, encryptSecretEnvelope } from '@/lib/server/crypto';
+import {
+  PRODUCTIVITY_INTEGRATION_IDS,
+  mapProviderScopesToGrantedIds,
+  type ProductivityIntegrationId,
+} from '@/lib/server/integrationsHelper';
+import { exchangeOAuthCode, getProviderOAuthConfig } from '@/lib/server/oauthExchange';
+import { DEFAULT_DASHBOARD_CONFIG } from '@/types/dashboard';
+import { DEFAULT_PERFORMANCE_PREFS } from '@/types/performance';
+import type { AuthProviderId } from '@/types/settings';
 
-/**
- * Callback OAuth (login e integrações). Ponto de entrada da troca real
- * `code` → tokens, que deve acontecer SOMENTE no servidor:
- *  1. validar `state` (cookie httpOnly gravado ao iniciar o login);
- *  2. trocar `code` + `code_verifier` (PKCE) por tokens no endpoint do provedor
- *     (Apple: autenticar com client_secret JWT; resposta chega via POST form_post);
- *  3. validar o id_token, criar sessão em cookie httpOnly e guardar refresh token cifrado.
- * Enquanto isso não existe, o fluxo é simulado no navegador e esta rota
- * devolve o usuário ao /login com um erro explícito.
- */
-const PROVIDERS = new Set(['google', 'microsoft', 'apple', 'openrouter']);
+const SUPPORTED_AUTH_PROVIDERS = new Set<AuthProviderId>(['google', 'microsoft', 'apple']);
+const ALL_KNOWN_PROVIDERS = new Set(['google', 'microsoft', 'apple', 'openrouter']);
 
-async function handle(request: NextRequest, provider: string, params: URLSearchParams) {
-  const loginUrl = new URL('/login', request.url);
-  if (!PROVIDERS.has(provider)) {
-    return NextResponse.json({ error: 'unknown_provider' }, { status: 404 });
+function resolveAppOrigin(request: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // fallback
+    }
   }
-  const providerError = params.get('error');
-  loginUrl.searchParams.set('provider', provider);
-  loginUrl.searchParams.set('oauth_error', providerError ? 'access_denied' : 'server_exchange_not_configured');
-  return NextResponse.redirect(loginUrl, { status: 303 });
+  return request.nextUrl.origin;
 }
 
-export async function GET(request: NextRequest, ctx: { params: Promise<{ provider: string }> }) {
+function redirectToLoginError(
+  request: NextRequest,
+  provider: string,
+  errorCode: string,
+): NextResponse {
+  const loginUrl = new URL('/login', resolveAppOrigin(request));
+  loginUrl.searchParams.set('provider', provider);
+  loginUrl.searchParams.set('error', errorCode);
+  const res = NextResponse.redirect(loginUrl, { status: 303 });
+  clearOAuthTransactionCookie(res, isRequestSecure(request));
+  return res;
+}
+
+function redirectToIntegrationResult(
+  request: NextRequest,
+  params: { connected?: string; error?: string; integration?: string },
+): NextResponse {
+  const url = new URL('/settings/integrations', resolveAppOrigin(request));
+  if (params.connected) url.searchParams.set('connected', params.connected);
+  if (params.integration) url.searchParams.set('integration', params.integration);
+  if (params.error) url.searchParams.set('integration_error', params.error);
+  const res = NextResponse.redirect(url, { status: 303 });
+  clearOAuthTransactionCookie(res, isRequestSecure(request));
+  return res;
+}
+
+async function handle(request: NextRequest, rawProvider: string, params: URLSearchParams) {
+  if (!ALL_KNOWN_PROVIDERS.has(rawProvider)) {
+    return NextResponse.json({ error: 'unknown_provider' }, { status: 404 });
+  }
+
+  const txPreview = await readOAuthTransactionCookie(request);
+  const isIntegrationFlow = txPreview?.purpose === 'integration';
+
+  const providerError = params.get('error');
+  if (providerError) {
+    if (isIntegrationFlow) {
+      return redirectToIntegrationResult(request, {
+        integration: txPreview?.integrationId,
+        error: 'access_denied',
+      });
+    }
+    return redirectToLoginError(request, rawProvider, 'access_denied');
+  }
+
+  if (!SUPPORTED_AUTH_PROVIDERS.has(rawProvider as AuthProviderId)) {
+    return redirectToLoginError(request, rawProvider, 'server_exchange_not_configured');
+  }
+
+  const provider = rawProvider as AuthProviderId;
+  const config = getProviderOAuthConfig(provider);
+  if (!config || !isDatabaseConfigured()) {
+    if (isIntegrationFlow) {
+      return redirectToIntegrationResult(request, {
+        integration: txPreview?.integrationId,
+        error: 'provider_not_configured',
+      });
+    }
+    return redirectToLoginError(request, provider, 'server_exchange_not_configured');
+  }
+
+  const code = params.get('code');
+  const state = params.get('state');
+  if (!code) {
+    if (isIntegrationFlow) {
+      return redirectToIntegrationResult(request, {
+        integration: txPreview?.integrationId,
+        error: 'missing_code',
+      });
+    }
+    return redirectToLoginError(request, provider, 'missing_code');
+  }
+
+  const tx = txPreview;
+  if (!tx || !state || tx.provider !== provider || !timingSafeEqualStrings(tx.state, state)) {
+    if (isIntegrationFlow) {
+      return redirectToIntegrationResult(request, {
+        integration: tx?.integrationId,
+        error: 'invalid_state',
+      });
+    }
+    return redirectToLoginError(request, provider, 'invalid_state');
+  }
+
+  const origin = resolveAppOrigin(request);
+  const redirectUri = `${origin}${getAuthCallbackPath(provider)}`;
+
+  let profile;
+  try {
+    profile = await exchangeOAuthCode({
+      provider,
+      code,
+      redirectUri,
+      codeVerifier: tx.codeVerifier,
+      nonce: tx.nonce,
+      appleUserJson: params.get('user'),
+      config,
+    });
+  } catch {
+    if (isIntegrationFlow) {
+      return redirectToIntegrationResult(request, {
+        integration: tx.integrationId,
+        error: 'token_exchange_failed',
+      });
+    }
+    return redirectToLoginError(request, provider, 'token_exchange_failed');
+  }
+
+  const now = new Date();
+
+  /* --------- Fluxo incremental de integração (sem criar nova sessão) -------- */
+  if (isIntegrationFlow) {
+    const activeSession = await getSession(request);
+    if (!activeSession || (tx.userId && activeSession.userId !== tx.userId)) {
+      return redirectToLoginError(request, provider, 'invalid_state');
+    }
+
+    const integrationId = tx.integrationId;
+    if (
+      !integrationId ||
+      !PRODUCTIVITY_INTEGRATION_IDS.has(integrationId as ProductivityIntegrationId) ||
+      (provider !== 'google' && provider !== 'microsoft')
+    ) {
+      return redirectToIntegrationResult(request, {
+        integration: integrationId,
+        error: 'unsupported_integration',
+      });
+    }
+
+    if (!process.env.TOKEN_ENCRYPTION_KEY?.trim() || !profile.accessToken) {
+      return redirectToIntegrationResult(request, {
+        integration: integrationId,
+        error: 'encryption_not_configured',
+      });
+    }
+
+    const { grantedScopeIds, status } = mapProviderScopesToGrantedIds(
+      integrationId as ProductivityIntegrationId,
+      provider,
+      profile.grantedProviderScopes,
+      tx.requestedScopes,
+    );
+
+    const aad = `${activeSession.userId}:${integrationId}`;
+    const accessEnv = encryptSecretEnvelope(profile.accessToken, { aad });
+    const refreshEncrypted = profile.refreshToken
+      ? encryptSecret(profile.refreshToken, { aad })
+      : null;
+    const expiresAt = profile.expiresInSeconds
+      ? new Date(now.getTime() + profile.expiresInSeconds * 1000)
+      : new Date(now.getTime() + 60 * 60 * 1000);
+
+    await db
+      .insert(integrationConnections)
+      .values({
+        userId: activeSession.userId,
+        integrationId,
+        providerId: provider,
+        status,
+        accountEmail: profile.email,
+        requestedScopes: tx.requestedScopes,
+        grantedScopes: grantedScopeIds,
+        accessTokenEnc: accessEnv.ciphertext,
+        refreshTokenEnc: refreshEncrypted,
+        encryptionIv: accessEnv.iv,
+        encryptionAuthTag: accessEnv.authTag,
+        encryptionKeyVersion: accessEnv.version,
+        connectedAt: now,
+        expiresAt,
+        revokedAt: null,
+        lastError: status === 'error' ? 'Nenhuma permissão necessária foi concedida.' : null,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [integrationConnections.userId, integrationConnections.integrationId],
+        set: {
+          providerId: provider,
+          status,
+          accountEmail: profile.email,
+          requestedScopes: tx.requestedScopes,
+          grantedScopes: grantedScopeIds,
+          accessTokenEnc: accessEnv.ciphertext,
+          ...(refreshEncrypted ? { refreshTokenEnc: refreshEncrypted } : {}),
+          encryptionIv: accessEnv.iv,
+          encryptionAuthTag: accessEnv.authTag,
+          encryptionKeyVersion: accessEnv.version,
+          connectedAt: now,
+          expiresAt,
+          revokedAt: null,
+          lastError: status === 'error' ? 'Nenhuma permissão necessária foi concedida.' : null,
+          updatedAt: now,
+        },
+      });
+
+    return redirectToIntegrationResult(request, { connected: integrationId });
+  }
+
+  const safeAvatarUrl = isSafeAvatarSrc(profile.avatarUrl) ? profile.avatarUrl : null;
+
+  // 1. Resolve ou cria usuário + vínculo OAuth (`users` e `accounts`)
+  const existingAccount = await db
+    .select({ id: accounts.id, userId: accounts.userId })
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.provider, provider),
+        eq(accounts.providerAccountId, profile.providerAccountId),
+      ),
+    )
+    .limit(1);
+
+  let userId: string;
+  let isNewUser = false;
+
+  if (existingAccount[0]) {
+    userId = existingAccount[0].userId;
+    await db
+      .update(accounts)
+      .set({
+        providerEmail: profile.email,
+        grantedScopes: profile.grantedProviderScopes,
+        updatedAt: now,
+      })
+      .where(eq(accounts.id, existingAccount[0].id));
+  } else {
+    const existingUser = profile.emailVerified
+      ? await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, profile.email))
+          .limit(1)
+      : [];
+
+    if (existingUser[0]) {
+      userId = existingUser[0].id;
+    } else {
+      isNewUser = true;
+      const insertedUsers = await db
+        .insert(users)
+        .values({
+          email: profile.email,
+          emailVerifiedAt: profile.emailVerified ? now : null,
+          displayName: profile.displayName.slice(0, 120),
+          avatarInitials: deriveInitials(profile.displayName, 'LF'),
+          avatarUrl: safeAvatarUrl,
+          isPrivateRelayEmail: Boolean(profile.isPrivateRelayEmail),
+        })
+        .returning({ id: users.id });
+      userId = insertedUsers[0].id;
+    }
+
+    await db.insert(accounts).values({
+      userId,
+      provider,
+      providerAccountId: profile.providerAccountId,
+      providerEmail: profile.email,
+      grantedScopes: profile.grantedProviderScopes,
+    });
+  }
+
+  // 2. Provisiona registros padrão em `user_preferences` e `subscriptions` no primeiro login
+  if (isNewUser) {
+    await db
+      .insert(userPreferences)
+      .values({
+        userId,
+        timezone: 'America/Sao_Paulo',
+        currency: 'BRL',
+        theme: 'dark',
+        density: 'comfortable',
+        consistencyTargetPercent: DEFAULT_PERFORMANCE_PREFS.consistencyTargetPercent,
+        weeklyWeight: DEFAULT_PERFORMANCE_PREFS.weeklyWeight,
+        dailyWeight: DEFAULT_PERFORMANCE_PREFS.dailyWeight,
+        monthlySavingsTarget: String(DEFAULT_PERFORMANCE_PREFS.monthlySavingsTarget),
+        dashboardConfig: DEFAULT_DASHBOARD_CONFIG,
+      })
+      .onConflictDoNothing({ target: userPreferences.userId });
+
+    await db
+      .insert(subscriptions)
+      .values({
+        userId,
+        planTier: 'full',
+        billingCycle: 'monthly',
+        status: 'trialing',
+        aiCopilotEnabled: false,
+        customFeatures: [],
+        priceBrl: '0.00',
+      })
+      .onConflictDoNothing({ target: subscriptions.userId });
+  }
+
+  // 3. Se houve opt-in de escopos de integração e chave de criptografia configurada, grava tokens cifrados
+  const grants = getIntegrationGrants(provider, tx.requestedScopes);
+  if (
+    grants.length > 0 &&
+    (provider === 'google' || provider === 'microsoft') &&
+    profile.accessToken &&
+    process.env.TOKEN_ENCRYPTION_KEY?.trim()
+  ) {
+    const expiresAt = profile.expiresInSeconds
+      ? new Date(now.getTime() + profile.expiresInSeconds * 1000)
+      : new Date(now.getTime() + 60 * 60 * 1000);
+
+    for (const grant of grants) {
+      const aad = `${userId}:${grant.id}`;
+      const accessEnv = encryptSecretEnvelope(profile.accessToken, { aad });
+      const refreshEnv = profile.refreshToken
+        ? encryptSecretEnvelope(profile.refreshToken, { aad })
+        : null;
+
+      await db
+        .insert(integrationConnections)
+        .values({
+          userId,
+          integrationId: grant.id,
+          providerId: provider,
+          status: 'connected',
+          accountEmail: profile.email,
+          requestedScopes: grant.scopes,
+          grantedScopes: grant.scopes,
+          accessTokenEnc: accessEnv.ciphertext,
+          refreshTokenEnc: refreshEnv
+            ? `v${refreshEnv.version}:${refreshEnv.iv}:${refreshEnv.authTag}:${refreshEnv.ciphertext}`
+            : null,
+          encryptionIv: accessEnv.iv,
+          encryptionAuthTag: accessEnv.authTag,
+          encryptionKeyVersion: accessEnv.version,
+          connectedAt: now,
+          expiresAt,
+          revokedAt: null,
+          lastError: null,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [integrationConnections.userId, integrationConnections.integrationId],
+          set: {
+            providerId: provider,
+            status: 'connected',
+            accountEmail: profile.email,
+            requestedScopes: grant.scopes,
+            grantedScopes: grant.scopes,
+            accessTokenEnc: accessEnv.ciphertext,
+            refreshTokenEnc: refreshEnv
+              ? `v${refreshEnv.version}:${refreshEnv.iv}:${refreshEnv.authTag}:${refreshEnv.ciphertext}`
+              : null,
+            encryptionIv: accessEnv.iv,
+            encryptionAuthTag: accessEnv.authTag,
+            encryptionKeyVersion: accessEnv.version,
+            connectedAt: now,
+            expiresAt,
+            revokedAt: null,
+            lastError: null,
+            updatedAt: now,
+          },
+        });
+    }
+  }
+
+  // 4. Cria sessão no Neon e define cookie httpOnly
+  const { token, expiresAt } = await createSession({
+    userId,
+    authProvider: provider,
+    request,
+  });
+
+  const secure = isRequestSecure(request);
+  const destination = new URL(sanitizeNextPath(tx.next), origin);
+  const response = NextResponse.redirect(destination, { status: 303 });
+  clearOAuthTransactionCookie(response, secure);
+  setSessionCookie(response, token, expiresAt, secure);
+
+  return response;
+}
+
+export async function GET(
+  request: NextRequest,
+  ctx: { params: Promise<{ provider: string }> },
+) {
   const { provider } = await ctx.params;
   return handle(request, provider, request.nextUrl.searchParams);
 }
 
-/** Apple (response_mode=form_post) envia code/state no corpo. */
-export async function POST(request: NextRequest, ctx: { params: Promise<{ provider: string }> }) {
+/** Apple (response_mode=form_post) envia code/state/user no corpo do POST. */
+export async function POST(
+  request: NextRequest,
+  ctx: { params: Promise<{ provider: string }> },
+) {
   const { provider } = await ctx.params;
   const form = await request.formData();
   const params = new URLSearchParams();
-  for (const [key, value] of form.entries()) if (typeof value === 'string') params.set(key, value);
+  for (const [key, value] of form.entries()) {
+    if (typeof value === 'string') params.set(key, value);
+  }
   return handle(request, provider, params);
 }

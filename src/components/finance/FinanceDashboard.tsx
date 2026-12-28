@@ -4,22 +4,22 @@ import { BookmarkPlus, Check, LayoutTemplate, Pencil, Trash2, X } from 'lucide-r
 import { useState } from 'react';
 import { FinanceMetricsPanel } from '@/components/metrics/RouteMetrics';
 import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
 import { PageContainer } from '@/components/ui/PageContainer';
+import { FinancePageSkeleton } from '@/components/ui/PageSkeletons';
+import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
-import {
-  calculateMonthComparison,
-  getPreviousMonthKey,
-} from '@/lib/calculations';
 import { getMonthRecord } from '@/lib/months';
 import { BUILTIN_MONTH_TEMPLATES } from '@/lib/templates';
 import { ExcelImporterCard } from './ExcelImporterCard';
 import { GoalsSection } from './GoalsSection';
 import { MonthSelector } from './MonthSelector';
-import { MonthlySummaryBar } from './MonthlySummaryBar';
 import { TransactionsSection } from './TransactionsSection';
 
 export function FinanceDashboard() {
   const {
+    isHydrated,
     financeData,
     selectedMonthKey,
     monthTemplates,
@@ -44,16 +44,16 @@ export function FinanceDashboard() {
   const [renameTemplateInput, setRenameTemplateInput] = useState('');
   const [confirmDeleteTemplate, setConfirmDeleteTemplate] = useState(false);
 
+  if (!isHydrated) {
+    return <FinancePageSkeleton />;
+  }
+
   const selectedTemplate = monthTemplates.find((t) => t.id === selectedTemplateId);
   const isCustomTemplate =
     Boolean(selectedTemplate) &&
     !BUILTIN_MONTH_TEMPLATES.some((b) => b.id === selectedTemplateId);
 
   const currentRecord = getMonthRecord(financeData, selectedMonthKey);
-  const prevKey = getPreviousMonthKey(selectedMonthKey);
-  const previousRecord = financeData.months[prevKey] ?? null;
-
-  const comparison = calculateMonthComparison(currentRecord, previousRecord);
 
   const handleSaveTemplate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,29 +70,37 @@ export function FinanceDashboard() {
       <FinanceMetricsPanel />
 
       {/* Barra de Templates de Mês */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-            <LayoutTemplate className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+      <Card className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+            <LayoutTemplate className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
             Template de mês
           </span>
-          <select
-            aria-label="Selecionar template de mês"
-            value={selectedTemplateId}
-            onChange={(e) => {
-              setSelectedTemplateId(e.target.value);
-              setIsRenamingTemplate(false);
-              setConfirmDeleteTemplate(false);
-            }}
-            className="h-8 min-w-0 max-w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)] focus:border-cyan-500 focus:outline-none"
+          <div className="w-full sm:w-52">
+            <Select
+              aria-label="Selecionar template de mês"
+              selectSize="sm"
+              value={selectedTemplateId}
+              onChange={(e) => {
+                setSelectedTemplateId(e.target.value);
+                setIsRenamingTemplate(false);
+                setConfirmDeleteTemplate(false);
+              }}
+            >
+              {monthTemplates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full sm:w-auto"
+            onClick={() => applyMonthTemplate(selectedTemplateId)}
+            icon={<Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
           >
-            {monthTemplates.map((tpl) => (
-              <option key={tpl.id} value={tpl.id}>
-                {tpl.name}
-              </option>
-            ))}
-          </select>
-          <Button variant="secondary" size="sm" onClick={() => applyMonthTemplate(selectedTemplateId)} icon={<Check className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />}>
             Aplicar em {currentRecord.label}
           </Button>
           {isCustomTemplate && !isRenamingTemplate && !confirmDeleteTemplate && (
@@ -128,13 +136,14 @@ export function FinanceDashboard() {
               }}
               className="flex items-center gap-1.5"
             >
-              <input
+              <Input
+                inputSize="sm"
                 type="text"
                 required
                 value={renameTemplateInput}
                 onChange={(e) => setRenameTemplateInput(e.target.value)}
                 aria-label="Novo nome do template"
-                className="h-8 w-36 rounded-lg border border-cyan-500/50 bg-[var(--bg-elevated)] px-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                className="w-40"
               />
               <Button type="submit" variant="success" size="sm">
                 OK
@@ -174,31 +183,38 @@ export function FinanceDashboard() {
 
         {isSavingTemplate ? (
           <form onSubmit={handleSaveTemplate} className="flex flex-wrap items-center gap-2">
-            <input
+            <Input
+              inputSize="sm"
               type="text"
               required
               autoFocus
               value={newTemplateName}
               onChange={(e) => setNewTemplateName(e.target.value)}
               placeholder="Nome do template…"
-              className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-primary)] focus:border-cyan-500 focus:outline-none sm:w-48 sm:flex-none"
+              className="w-full sm:w-48"
             />
-            <Button type="submit" variant="success" size="sm" icon={<Check className="h-4 w-4" />}>
+            <Button type="submit" variant="success" size="sm" icon={<Check className="h-3.5 w-3.5" />}>
               Salvar
             </Button>
-            <Button variant="ghost" size="icon-sm" aria-label="Cancelar" onClick={() => setIsSavingTemplate(false)} icon={<X className="h-4 w-4" />} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Cancelar"
+              onClick={() => setIsSavingTemplate(false)}
+              icon={<X className="h-3.5 w-3.5" />}
+            />
           </form>
         ) : (
-          <Button variant="outline" size="sm" onClick={() => setIsSavingTemplate(true)} icon={<BookmarkPlus className="h-4 w-4" />}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsSavingTemplate(true)}
+            icon={<BookmarkPlus className="h-3.5 w-3.5" />}
+          >
             Salvar mês como template
           </Button>
         )}
-      </section>
-
-      <MonthlySummaryBar
-        comparison={comparison}
-        expenses={currentRecord.expenses}
-      />
+      </Card>
 
       <TransactionsSection
         monthKey={selectedMonthKey}

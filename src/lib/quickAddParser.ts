@@ -4,6 +4,7 @@ import type {
   GoalMovementType,
   IncomeCategory,
   PaymentMethod,
+  TransactionStatus,
 } from '../types/finance';
 import type { DailyHabit, RoutineCategoryId } from '../types/routine';
 
@@ -14,6 +15,7 @@ export type QuickAddSuggestion =
       amount: number;
       category: ExpenseCategory;
       paymentMethod: PaymentMethod;
+      status: TransactionStatus;
       isPlanned: boolean;
     }
   | {
@@ -22,6 +24,7 @@ export type QuickAddSuggestion =
       amount: number;
       category: IncomeCategory;
       paymentMethod: PaymentMethod;
+      status: TransactionStatus;
       isPlanned: boolean;
     }
   | {
@@ -51,10 +54,11 @@ const PAYMENT_KEYWORDS: { pattern: RegExp; method: PaymentMethod }[] = [
 ];
 
 const EXPENSE_CATEGORY_KEYWORDS: { pattern: RegExp; category: ExpenseCategory }[] = [
-  { pattern: /(almo[cç]o|jantar|caf[eé]|mercado|lanche|comida|restaurante)/i, category: 'Alimentação' },
+  { pattern: /\b(reserva|reserve|metas?|aporte|deposit)\b/i, category: 'Reserva / Metas' },
+  { pattern: /(almo[cç]o|lunch|jantar|dinner|caf[eé]|coffee|mercado|lanche|comida|restaurante)/i, category: 'Alimentação' },
   { pattern: /(whey|creatina|suplemento|vitamina)/i, category: 'Suplementos' },
   { pattern: /(uber|99|metr[oô]|[oô]nibus|combust[ií]vel|gasolina|transporte|cnh)/i, category: 'Transporte' },
-  { pattern: /(academia|karat[eê]|treino|m[eé]dico|dentista|farm[aá]cia|exame)/i, category: 'Saúde e Academia' },
+  { pattern: /(academia|gym|workout|karat[eê]|treino|m[eé]dico|dentista|farm[aá]cia|exame)/i, category: 'Saúde e Academia' },
   { pattern: /(byu|alura|curso|livro|faculdade|estudo)/i, category: 'Educação' },
   { pattern: /(icloud|netflix|spotify|assinatura|celular|internet)/i, category: 'Assinaturas' },
   { pattern: /(d[ií]zimo|jejum|oferta)/i, category: 'Dízimo e Ofertas' },
@@ -64,17 +68,27 @@ const EXPENSE_CATEGORY_KEYWORDS: { pattern: RegExp; category: ExpenseCategory }[
 ];
 
 const ROUTINE_CATEGORY_KEYWORDS: { pattern: RegExp; category: RoutineCategoryId }[] = [
-  { pattern: /(ler|leitura|estudar|alura|byu|curso|aula|ingl[eê]s|c[oó]digo)/i, category: 'ESTUDOS' },
-  { pattern: /(treino|academia|karat[eê]|correr|caminhar|[aá]gua|dormir|sono)/i, category: 'TREINO_SAUDE' },
+  { pattern: /(ler|read|leitura|estudar|study|alura|byu|curso|aula|ingl[eê]s|c[oó]digo)/i, category: 'ESTUDOS' },
+  { pattern: /(treino|gym|workout|academia|karat[eê]|correr|caminhar|[aá]gua|dormir|sono)/i, category: 'TREINO_SAUDE' },
   { pattern: /(ora[cç][aã]o|escritura|igreja|jejum|templo)/i, category: 'ESPIRITUAL' },
   { pattern: /(revisar|planejar|finan[cç]as|or[cç]amento)/i, category: 'PLANEJAMENTO' },
   { pattern: /(mercado|marmita|limpar|organizar|casa)/i, category: 'ROTINA_CASA' },
 ];
 
+const AMOUNT_RE =
+  /(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i;
+const AMOUNT_GLOBAL_RE =
+  /(?:r\$\s*)?(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi;
+const TRAILING_PREPOSITION_RE = /(?:^|\s+)(?:por|no|de|com|em)\s*$/i;
+
 function extractAmount(text: string): number | null {
-  const match = text.match(/(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/i);
+  const match = text.match(AMOUNT_RE);
   if (!match) return null;
-  const parsed = Number(match[1].replace(',', '.'));
+  const raw = match[1];
+  const normalized = /\d{1,3}(?:\.\d{3})+/.test(raw)
+    ? raw.replace(/\./g, '').replace(',', '.')
+    : raw.replace(',', '.');
+  const parsed = Number(normalized);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
@@ -87,17 +101,59 @@ function detectPaymentMethod(text: string, fallback: PaymentMethod): PaymentMeth
   return fallback;
 }
 
-function stripTokens(text: string): string {
-  return text
-    .replace(/(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/gi, '')
-    .replace(/\b(vr|vt|pix|cr[eé]dito|d[eé]bito|boleto|cofrinho|aporte|resgate|recebi|entrada|freela)\b/gi, '')
+function detectStatus(text: string): TransactionStatus {
+  if (/\b(pendente|a\s+pagar|em\s+aberto)\b/i.test(text)) {
+    return 'PENDENTE';
+  }
+  if (/\b(pag[oa]|recebid[oa])\b/i.test(text)) {
+    return 'PAGO';
+  }
+  return 'PAGO';
+}
+
+function cleanDescriptionSegment(segment: string): string {
+  let cleaned = segment
     .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:\-–—/]+|[\s,;:\-–—/]+$/g, '')
     .trim();
+
+  while (TRAILING_PREPOSITION_RE.test(cleaned)) {
+    cleaned = cleaned
+      .replace(TRAILING_PREPOSITION_RE, '')
+      .replace(/[\s,;:\-–—/]+$/g, '')
+      .trim();
+  }
+
+  return cleaned;
+}
+
+function stripTokens(text: string): string {
+  const withoutTokens = text
+    .replace(AMOUNT_GLOBAL_RE, '')
+    .replace(/\b(a\s+pagar|em\s+aberto)\b/gi, '')
+    .replace(/\b(pendente|pag[oa]|recebid[oa])\b/gi, '')
+    .replace(
+      /\b(vr|vt|pix|cr[eé]dito|d[eé]bito|boleto|cofrinho|aporte|resgate|recebi|entrada|freela)\b/gi,
+      '',
+    );
+
+  const segments = withoutTokens
+    .split(',')
+    .map(cleanDescriptionSegment)
+    .filter(Boolean);
+
+  return cleanDescriptionSegment(segments.join(', '));
+}
+
+function capitalizeFirst(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toLocaleUpperCase('pt-BR') + trimmed.slice(1);
 }
 
 /**
- * Interpreta expressões rápidas do dia a dia (ex: "almoço 35 vr",
- * "aporte 500 reserva", "ler 20min") e sugere a ação estruturada.
+ * Interpreta expressões rápidas do dia a dia (ex: "Almoço 35 VR",
+ * "Aporte 500 reserva", "Ler 20min") e sugere a ação estruturada.
  */
 export function parseQuickAddInput(
   rawInput: string,
@@ -111,7 +167,7 @@ export function parseQuickAddInput(
   const amount = extractAmount(input);
 
   // 1. Movimentação em Meta (aporte / resgate)
-  if (/\b(aporte|aportar|guardar|reservar|resgate|resgatar)\b/i.test(lower) && amount !== null) {
+  if (/\b(aporte|aportar|deposit|guardar|reservar|resgate|resgatar)\b/i.test(lower) && amount !== null) {
     const isWithdraw = /\b(resgate|resgatar)\b/i.test(lower);
     const movementType: GoalMovementType = isWithdraw ? 'RESGATE' : 'APORTE';
 
@@ -144,10 +200,11 @@ export function parseQuickAddInput(
     const cleanDesc = stripTokens(input) || category;
     return {
       kind: 'INCOME',
-      description: cleanDesc.charAt(0).toUpperCase() + cleanDesc.slice(1),
+      description: capitalizeFirst(cleanDesc),
       amount,
       category,
       paymentMethod: detectPaymentMethod(input, 'Pix'),
+      status: detectStatus(input),
       isPlanned: false,
     };
   }
@@ -172,10 +229,11 @@ export function parseQuickAddInput(
 
     return {
       kind: 'EXPENSE',
-      description: cleanDesc.charAt(0).toUpperCase() + cleanDesc.slice(1),
+      description: capitalizeFirst(cleanDesc),
       amount,
       category,
       paymentMethod,
+      status: detectStatus(input),
       isPlanned: false,
     };
   }
@@ -198,7 +256,7 @@ export function parseQuickAddInput(
 
   return {
     kind: 'ROUTINE_TASK',
-    title: input.charAt(0).toUpperCase() + input.slice(1),
+    title: capitalizeFirst(input),
     category: routineCat,
     matchedHabitId: matchedHabit?.id,
   };

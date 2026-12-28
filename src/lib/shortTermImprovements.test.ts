@@ -6,6 +6,7 @@ import { buildJsonBackup, mergeBackupData, parseJsonBackup } from './jsonBackup'
 import {
   calculateBillingPrice,
   calculateSubscriptionPriceBrl,
+  getCheaperPlanRecommendation,
   getEntitlements,
   toggleCustomFeatureWithDependencies,
 } from './plans';
@@ -204,14 +205,97 @@ describe('Custom plan builder & pricing', () => {
     assert.equal(ent.can('goals'), true);
     assert.equal(ent.can('routine'), false);
     assert.equal(ent.can('aiAssistant'), true);
-    // finance (12.9) + goals (4.9) + aiCopilot (14.9) = 32.7
-    assert.equal(calculateSubscriptionPriceBrl(sub), 32.7);
+    // finance (14.9) + goals (5.9) + aiCopilot (14.9) = 35.7
+    assert.equal(calculateSubscriptionPriceBrl(sub), 35.7);
 
-    const annual = calculateBillingPrice(32.7, 'annual');
+    const annual = calculateBillingPrice(35.7, 'annual');
     assert.equal(annual.discountPercent, 20);
-    assert.equal(annual.monthlyEquivalentBrl, 26.16);
-    assert.equal(annual.annualTotalBrl, 313.92);
+    assert.equal(annual.monthlyEquivalentBrl, 28.56);
+    assert.equal(annual.annualTotalBrl, 342.72);
+
+    // Plano Apenas Finanças (R$ 24,90/mês) no ciclo anual (-20%): R$ 19,92/mês · R$ 239,04/ano
+    const financeAnnual = calculateBillingPrice(24.9, 'annual');
+    assert.equal(financeAnnual.monthlyEquivalentBrl, 19.92);
+    assert.equal(financeAnnual.annualTotalBrl, 239.04);
 
     assert.equal(DEFAULT_PERFORMANCE_PREFS.monthlySavingsTarget, 0);
+  });
+
+  it('recommends a cheaper ready-made plan when custom selection exceeds it', () => {
+    // Todos os 5 módulos no personalizado = R$ 47,50 vs. Completo = R$ 29,90 (economia R$ 17,60/mês)
+    const allFiveMonthly = getCheaperPlanRecommendation({
+      planTier: 'custom',
+      customFeatures: ['finance', 'goals', 'monthPlanning', 'routine', 'performance'],
+      addOns: { aiCopilot: true },
+      billingCycle: 'monthly',
+      simulated: false,
+    });
+    assert.ok(allFiveMonthly);
+    assert.equal(allFiveMonthly.recommendedTier, 'full');
+    assert.equal(allFiveMonthly.planName, 'Completo');
+    assert.equal(allFiveMonthly.currentMonthlyEquivalentBrl, 62.4);
+    assert.equal(allFiveMonthly.recommendedMonthlyEquivalentBrl, 44.8);
+    assert.equal(allFiveMonthly.savingsPerMonthBrl, 17.6);
+    assert.equal(allFiveMonthly.savingsPerYearBrl, 211.2);
+
+    // No ciclo anual (-20%): 49,92 vs 35,84 -> economia de R$ 14,08/mês (R$ 168,96/ano)
+    const allFiveAnnual = getCheaperPlanRecommendation({
+      planTier: 'custom',
+      customFeatures: ['finance', 'goals', 'monthPlanning', 'routine', 'performance'],
+      addOns: { aiCopilot: true },
+      billingCycle: 'annual',
+      simulated: false,
+    });
+    assert.ok(allFiveAnnual);
+    assert.equal(allFiveAnnual.recommendedTier, 'full');
+    assert.equal(allFiveAnnual.savingsPerMonthBrl, 14.08);
+    assert.equal(allFiveAnnual.savingsPerYearBrl, 168.96);
+
+    // 3 módulos financeiros = R$ 26,70 vs. Apenas Finanças = R$ 24,90 (economia R$ 1,80/mês)
+    const financeThree = getCheaperPlanRecommendation({
+      planTier: 'custom',
+      customFeatures: ['finance', 'goals', 'monthPlanning'],
+      addOns: { aiCopilot: false },
+      billingCycle: 'monthly',
+      simulated: false,
+    });
+    assert.ok(financeThree);
+    assert.equal(financeThree.recommendedTier, 'finance');
+    assert.equal(financeThree.savingsPerMonthBrl, 1.8);
+
+    // Rotina + Performance = R$ 20,80 vs. Rotina & Performance = R$ 19,90 (economia R$ 0,90/mês)
+    const routineTwo = getCheaperPlanRecommendation({
+      planTier: 'custom',
+      customFeatures: ['routine', 'performance'],
+      addOns: { aiCopilot: false },
+      billingCycle: 'monthly',
+      simulated: false,
+    });
+    assert.ok(routineTwo);
+    assert.equal(routineTwo.recommendedTier, 'routine');
+    assert.equal(routineTwo.savingsPerMonthBrl, 0.9);
+
+    // Combinação personalizada mais barata que qualquer plano pronto -> sem recomendação
+    assert.equal(
+      getCheaperPlanRecommendation({
+        planTier: 'custom',
+        customFeatures: ['finance', 'routine'],
+        addOns: { aiCopilot: false },
+        billingCycle: 'monthly',
+        simulated: false,
+      }),
+      null,
+    );
+
+    // Plano pronto já selecionado -> sem recomendação
+    assert.equal(
+      getCheaperPlanRecommendation({
+        planTier: 'full',
+        addOns: { aiCopilot: true },
+        billingCycle: 'monthly',
+        simulated: false,
+      }),
+      null,
+    );
   });
 });

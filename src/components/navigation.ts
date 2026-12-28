@@ -1,5 +1,6 @@
 import {
   CalendarCheck,
+  Database,
   Gem,
   KeyRound,
   LayoutDashboard,
@@ -7,47 +8,56 @@ import {
   PlugZap,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   Target,
   UserRound,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
+import type { I18nKey } from '@/lib/i18n';
 import type { FeatureId } from '@/lib/plans';
 
 export interface NavItem {
   href: string;
   label: string;
+  i18nKey: I18nKey;
   icon: LucideIcon;
   /** Feature exigida pelo plano (ver `src/lib/plans.ts`). */
   feature?: FeatureId;
 }
 
 export const MAIN_NAV: NavItem[] = [
-  { href: '/', label: 'Visão Geral', icon: LayoutDashboard },
-  { href: '/financeiro', label: 'Financeiro', icon: Wallet, feature: 'finance' },
-  { href: '/rotina', label: 'Rotina', icon: CalendarCheck, feature: 'routine' },
-  { href: '/performance', label: 'Performance', icon: Target, feature: 'performance' },
-  { href: '/configuracoes', label: 'Configurações', icon: Settings },
+  { href: '/home', label: 'Visão Geral', i18nKey: 'nav.overview', icon: LayoutDashboard },
+  { href: '/finances', label: 'Financeiro', i18nKey: 'nav.finance', icon: Wallet, feature: 'finance' },
+  { href: '/routine', label: 'Rotina', i18nKey: 'nav.routine', icon: CalendarCheck, feature: 'routine' },
+  { href: '/performance', label: 'Performance', i18nKey: 'nav.performance', icon: Target, feature: 'performance' },
+  { href: '/settings', label: 'Configurações', i18nKey: 'nav.settings', icon: Settings },
 ];
 
 export const SETTINGS_NAV: NavItem[] = [
-  { href: '/configuracoes', label: 'Conta & Perfil', icon: UserRound },
-  { href: '/configuracoes/aparencia', label: 'Aparência', icon: Palette },
-  { href: '/configuracoes/regras', label: 'Regras & Metas', icon: SlidersHorizontal },
-  { href: '/configuracoes/plano', label: 'Plano & Recursos', icon: Gem },
-  { href: '/configuracoes/integracoes', label: 'Integrações', icon: PlugZap },
+  { href: '/settings', label: 'Conta & Perfil', i18nKey: 'settings.tab.account', icon: UserRound },
+  { href: '/settings/appearance', label: 'Aparência', i18nKey: 'settings.tab.appearance', icon: Palette },
+  { href: '/settings/rules', label: 'Regras & Metas', i18nKey: 'settings.tab.rules', icon: SlidersHorizontal },
+  { href: '/settings/data', label: 'Dados & Backup', i18nKey: 'settings.tab.data', icon: Database },
+  { href: '/settings/plan', label: 'Plano & Recursos', i18nKey: 'settings.tab.plan', icon: Gem },
+  { href: '/settings/ai', label: 'IA & Automações', i18nKey: 'settings.tab.ai', icon: Sparkles },
+  { href: '/settings/integrations', label: 'Integrações', i18nKey: 'settings.tab.integrations', icon: PlugZap },
 ];
 
 const ROUTE_META: Record<string, { title: string; section?: string; icon: LucideIcon }> = {
-  '/': { title: 'Visão Geral', icon: LayoutDashboard },
-  '/financeiro': { title: 'Financeiro', icon: Wallet },
-  '/rotina': { title: 'Rotina Semanal', icon: CalendarCheck },
+  '/home': { title: 'Visão Geral', icon: LayoutDashboard },
+  '/finances': { title: 'Financeiro', icon: Wallet },
+  '/routine': { title: 'Rotina Semanal', icon: CalendarCheck },
+  '/goals': { title: 'Metas', icon: Target },
   '/performance': { title: 'Performance', icon: Target },
-  '/configuracoes': { title: 'Conta & Perfil', section: 'Configurações', icon: UserRound },
-  '/configuracoes/aparencia': { title: 'Aparência', section: 'Configurações', icon: Palette },
-  '/configuracoes/regras': { title: 'Regras & Metas', section: 'Configurações', icon: SlidersHorizontal },
-  '/configuracoes/plano': { title: 'Plano & Recursos', section: 'Configurações', icon: Gem },
-  '/configuracoes/integracoes': { title: 'Integrações', section: 'Configurações', icon: PlugZap },
+  '/assistant': { title: 'Assistente IA', icon: Sparkles },
+  '/settings': { title: 'Conta & Perfil', section: 'Configurações', icon: UserRound },
+  '/settings/appearance': { title: 'Aparência', section: 'Configurações', icon: Palette },
+  '/settings/rules': { title: 'Regras & Metas', section: 'Configurações', icon: SlidersHorizontal },
+  '/settings/data': { title: 'Dados & Backup', section: 'Configurações', icon: Database },
+  '/settings/plan': { title: 'Plano & Recursos', section: 'Configurações', icon: Gem },
+  '/settings/ai': { title: 'IA & Automações', section: 'Configurações', icon: Sparkles },
+  '/settings/integrations': { title: 'Integrações', section: 'Configurações', icon: PlugZap },
   '/login': { title: 'Acesso & Sessão', icon: KeyRound },
 };
 
@@ -56,5 +66,5 @@ export function getRouteMeta(pathname: string) {
 }
 
 export function isActivePath(pathname: string, href: string): boolean {
-  return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+  return href === '/home' ? pathname === '/home' : pathname === href || pathname.startsWith(`${href}/`);
 }

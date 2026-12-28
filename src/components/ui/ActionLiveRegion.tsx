@@ -27,7 +27,7 @@ export function ActionLiveRegion() {
       {lastActionNotice && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-40 flex max-w-sm items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] shadow-lg"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] shadow-lg animate-fade-in sm:left-auto sm:max-w-sm md:bottom-6 md:right-6"
         >
           <CheckCircle2
             className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"

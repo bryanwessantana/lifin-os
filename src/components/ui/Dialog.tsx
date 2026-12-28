@@ -2,7 +2,9 @@
 
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '@/lib/cn';
+import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
 
 interface DialogProps {
   open: boolean;
@@ -18,12 +20,14 @@ interface DialogProps {
 const SIZES = { sm: 'sm:max-w-md', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl' };
 
 /**
- * Modal acessível: bottom-sheet no mobile, centralizado a partir de `sm`.
+ * Modal acessível em portal com animações suaves de abertura e fechamento
+ * (backdrop com fade + painel com scale/translateY em 200ms).
  * Fecha com Esc/overlay, trava o scroll e devolve o foco ao fechar.
  */
 export function Dialog({ open, onClose, title, description, icon, children, footer, size = 'md' }: DialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const { shouldRender, isVisible } = useAnimatedPresence(open, 200);
 
   useEffect(() => {
     if (!open) return;
@@ -34,7 +38,7 @@ export function Dialog({ open, onClose, title, description, icon, children, foot
       panelRef.current
         ?.querySelector<HTMLElement>('[data-autofocus], input, select, textarea, button:not([data-dialog-close])')
         ?.focus();
-    }, 20);
+    }, 30);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -50,22 +54,38 @@ export function Dialog({ open, onClose, title, description, icon, children, foot
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!shouldRender || typeof document === 'undefined') return null;
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] animate-fade-in" onClick={onClose} aria-hidden="true" />
+  return createPortal(
+    <div
+      className={cn(
+        'fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center sm:p-4',
+        !isVisible && 'pointer-events-none',
+      )}
+    >
+      <div
+        className={cn(
+          'absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible ? 'opacity-100' : 'opacity-0',
+        )}
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          'relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl animate-fade-in sm:rounded-2xl',
+          'relative z-10 flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl sm:max-h-[calc(100dvh-2rem)]',
+          'transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          isVisible
+            ? 'translate-y-0 scale-100 opacity-100'
+            : 'translate-y-3 scale-[0.97] opacity-0',
           SIZES[size],
         )}
       >
-        <div className="flex items-start gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+        <div className="flex shrink-0 items-start gap-3 border-b border-[var(--border-subtle)] px-4 py-4 sm:px-5">
           {icon && (
             <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-600 ring-1 ring-cyan-500/20 dark:text-cyan-300 [&_svg]:h-4.5 [&_svg]:w-4.5">
               {icon}
@@ -82,18 +102,19 @@ export function Dialog({ open, onClose, title, description, icon, children, foot
             data-dialog-close
             onClick={onClose}
             aria-label="Fechar"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">{children}</div>
         {footer && (
-          <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
+          <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-end sm:px-5 sm:pb-3">
             {footer}
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

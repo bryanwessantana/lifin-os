@@ -1,23 +1,28 @@
 'use client';
 
 import {
+  ArrowDown,
   ArrowRight,
   Check,
   CheckCircle2,
   CircleAlert,
   FlaskConical,
   Info,
+  Loader2,
+  PiggyBank,
   ShieldCheck,
   Sliders,
   Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
+import { isLocalDemoAllowed } from '@/lib/demoMode';
 import { formatBRL } from '@/lib/format';
 import {
   ADD_ONS,
@@ -30,6 +35,7 @@ import {
   calculateBillingPrice,
   calculateSubscriptionPriceBrl,
   describeSubscription,
+  getCheaperPlanRecommendation,
   getEntitlements,
   getLostFeatures,
   toggleCustomFeatureWithDependencies,
@@ -39,7 +45,9 @@ import {
 } from '@/lib/plans';
 
 export function PlansShowcase() {
-  const { planSubscription, updatePlanSubscription } = useLifeOs();
+  const router = useRouter();
+  const allowLocalDemo = isLocalDemoAllowed();
+  const { isCloudSession, planSubscription, updatePlanSubscription } = useLifeOs();
 
   const [draft, setDraft] = useState<PlanSubscription>(() => ({
     ...planSubscription,
@@ -47,6 +55,11 @@ export function PlansShowcase() {
   }));
   const [dependencyNotice, setDependencyNotice] = useState<string | null>(null);
   const [activatedNotice, setActivatedNotice] = useState<string | null>(null);
+  const [checkoutNotice, setCheckoutNotice] = useState<{
+    tone: 'info' | 'error';
+    message: string;
+  } | null>(null);
+  const [isStartingCheckout, setIsStartingCheckout] = useState(false);
   const [confirmDowngrade, setConfirmDowngrade] = useState<PlanSubscription | null>(null);
 
   const cycle: BillingCycle = draft.billingCycle ?? 'monthly';
@@ -60,6 +73,7 @@ export function PlansShowcase() {
   const billing = calculateBillingPrice(monthlyTotal, cycle);
   const draftEntitlements = getEntitlements(draft);
   const enabledFeatures = ALL_FEATURES.filter((f) => draftEntitlements.can(f));
+  const cheaperRecommendation = getCheaperPlanRecommendation(draft);
 
   const handleSelectTier = (tier: PlanSubscription['planTier']) => {
     setActivatedNotice(null);
@@ -90,7 +104,64 @@ export function PlansShowcase() {
     }));
   };
 
-  const handleActivate = (force = false) => {
+  const handleActivate = async (force = false) => {
+    setCheckoutNotice(null);
+
+    if (!allowLocalDemo) {
+      if (!isCloudSession) {
+        router.push('/login?next=%2Fplanos');
+        return;
+      }
+
+      setIsStartingCheckout(true);
+      try {
+        const res = await fetch('/api/stripe/checkout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: draft.planTier,
+            billingCycle: cycle,
+            includeAiAddon: draft.addOns.aiCopilot,
+            ...(draft.planTier === 'custom'
+              ? { customFeatures: activeCustomFeatures }
+              : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          url?: string;
+          error?: string;
+          message?: string;
+        } | null;
+
+        if (res.status === 401) {
+          router.push('/login?next=%2Fplanos');
+          return;
+        }
+
+        if (!res.ok || !data?.url) {
+          setCheckoutNotice({
+            tone: data?.error === 'stripe_not_configured' ? 'info' : 'error',
+            message:
+              data?.message ??
+              'Não foi possível iniciar o checkout agora. Tente novamente em instantes.',
+          });
+          return;
+        }
+
+        window.location.assign(data.url);
+      } catch {
+        setCheckoutNotice({
+          tone: 'error',
+          message: 'Erro de conexão ao iniciar o checkout. Tente novamente.',
+        });
+      } finally {
+        setIsStartingCheckout(false);
+      }
+      return;
+    }
+
     const lost = getLostFeatures(planSubscription, draft);
     if (!force && lost.length > 0) {
       setConfirmDowngrade(draft);
@@ -106,27 +177,29 @@ export function PlansShowcase() {
   const ai = ADD_ONS.aiCopilot;
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-8 pb-6">
       {/* Cabeçalho + Alternador Mensal / Anual */}
       <div className="flex flex-col items-center gap-4 text-center">
         <Badge tone="cyan">Planos Modulares LiFin OS</Badge>
-        <h1 className="max-w-2xl text-3xl font-bold tracking-tight text-[var(--text-primary)] sm:text-4xl">
+        <h1 className="max-w-2xl text-[1.75rem] leading-[1.15] font-bold tracking-tight text-[var(--text-primary)] sm:text-4xl">
           Escolha o plano ideal para suas finanças, rotina e metas
         </h1>
         <p className="max-w-xl text-sm text-[var(--text-secondary)]">
-          Comece com módulos prontos ou monte um plano personalizado pagando apenas pelo que usar. Ativação local imediata sem cartão nesta fase.
+          {allowLocalDemo
+            ? 'Comece com módulos prontos ou monte um plano personalizado pagando apenas pelo que usar. Ativação local imediata sem cartão nesta fase.'
+            : 'Comece com módulos prontos ou monte um plano personalizado pagando apenas pelo que usar. 14 dias grátis — cobrança só no 15º dia se não cancelar antes.'}
         </p>
 
         <div
           role="group"
           aria-label="Periodicidade de cobrança"
-          className="inline-flex items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 shadow-xs"
+          className="inline-flex max-w-full items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 shadow-xs"
         >
           <button
             type="button"
             onClick={() => setDraft((prev) => ({ ...prev, billingCycle: 'monthly' }))}
             className={cn(
-              'rounded-xl px-4 py-2 text-xs font-semibold transition-colors',
+              'min-h-[38px] cursor-pointer whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors',
               cycle === 'monthly'
                 ? 'bg-cyan-500 text-slate-950'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
@@ -138,7 +211,7 @@ export function PlansShowcase() {
             type="button"
             onClick={() => setDraft((prev) => ({ ...prev, billingCycle: 'annual' }))}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors',
+              'inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-colors',
               cycle === 'annual'
                 ? 'bg-cyan-500 text-slate-950'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
@@ -159,13 +232,15 @@ export function PlansShowcase() {
           const selected = draft.planTier === id;
           const isPopular = id === 'full';
           const price = calculateBillingPrice(plan.priceMonthlyBrl, cycle);
+          const annualSavings =
+            Math.round((plan.priceMonthlyBrl * 12 - price.annualTotalBrl) * 100) / 100;
           return (
             <button
               key={id}
               type="button"
               onClick={() => handleSelectTier(id)}
               className={cn(
-                'relative flex flex-col gap-3 rounded-2xl border p-5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                'relative flex cursor-pointer flex-col gap-3 rounded-2xl border p-5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
                 selected
                   ? 'border-cyan-500 bg-cyan-500/5 ring-1 ring-cyan-500/40 shadow-md'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-cyan-500/40',
@@ -175,7 +250,7 @@ export function PlansShowcase() {
                 <span className="text-base font-semibold text-[var(--text-primary)]">
                   {plan.name}
                 </span>
-                {isPopular && !selected && <Badge tone="emerald">Mais completo</Badge>}
+                {isPopular && !selected && <Badge tone="emerald">Mais popular</Badge>}
                 {selected && (
                   <Badge tone="cyan">
                     <Check /> Selecionado
@@ -184,15 +259,24 @@ export function PlansShowcase() {
               </div>
 
               <div>
-                <div className="flex items-baseline gap-1">
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  {cycle === 'annual' && (
+                    <span className="font-mono text-xs text-[var(--text-muted)] line-through">
+                      {formatBRL(plan.priceMonthlyBrl)}
+                    </span>
+                  )}
                   <span className="font-mono text-2xl font-bold text-[var(--text-primary)]">
                     {formatBRL(price.monthlyEquivalentBrl)}
                   </span>
                   <span className="text-xs text-[var(--text-muted)]">/mês</span>
                 </div>
-                {cycle === 'annual' && (
+                {cycle === 'annual' ? (
                   <p className="mt-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                    {formatBRL(price.annualTotalBrl)}/ano (20% off)
+                    {formatBRL(price.annualTotalBrl)}/ano · economize {formatBRL(annualSavings)}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    14 dias grátis · cobrança só no 15º dia
                   </p>
                 )}
               </div>
@@ -218,7 +302,7 @@ export function PlansShowcase() {
           type="button"
           onClick={() => handleSelectTier('custom')}
           className={cn(
-            'relative flex flex-col gap-3 rounded-2xl border p-5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+            'relative flex cursor-pointer flex-col gap-3 rounded-2xl border p-5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
             draft.planTier === 'custom'
               ? 'border-cyan-500 bg-cyan-500/5 ring-1 ring-cyan-500/40 shadow-md'
               : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-cyan-500/40',
@@ -262,15 +346,16 @@ export function PlansShowcase() {
             {PLANS.custom.description}
           </p>
 
-          <p className="mt-auto border-t border-[var(--border-subtle)] pt-3 text-xs font-medium text-cyan-700 dark:text-cyan-300">
-            Configure os módulos no construtor abaixo ↓
+          <p className="mt-auto inline-flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-3 text-xs font-medium text-cyan-700 dark:text-cyan-300">
+            <span>Configure os módulos no construtor abaixo</span>
+            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
           </p>
         </button>
       </div>
 
       {/* Construtor + Add-on + Resumo de Assinatura */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
+        <div className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 lg:col-span-2">
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
               Construtor de Plano Personalizado &amp; Add-on
@@ -357,15 +442,21 @@ export function PlansShowcase() {
         </div>
 
         {/* Resumo da Assinatura */}
-        <aside className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-sm">
+        <aside className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-sm sm:p-6">
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
                 Resumo da Assinatura
               </h2>
-              <Badge tone="amber">
-                <FlaskConical /> Local / Demo
-              </Badge>
+              {allowLocalDemo ? (
+                <Badge tone="amber">
+                  <FlaskConical /> Local / Demo
+                </Badge>
+              ) : (
+                <Badge tone="emerald">
+                  <ShieldCheck /> 14 dias grátis
+                </Badge>
+              )}
             </div>
 
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5">
@@ -378,7 +469,7 @@ export function PlansShowcase() {
               </p>
               {cycle === 'annual' && (
                 <p className="mt-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                  Total anual estimado: {formatBRL(billing.annualTotalBrl)}
+                  Total anual: {formatBRL(billing.annualTotalBrl)}
                 </p>
               )}
             </div>
@@ -403,7 +494,7 @@ export function PlansShowcase() {
               )}
             </div>
 
-            {confirmDowngrade && (
+            {allowLocalDemo && confirmDowngrade && (
               <div role="alert" className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs">
                 <p className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
                   <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -423,12 +514,12 @@ export function PlansShowcase() {
               </div>
             )}
 
-            {activatedNotice && (
+            {allowLocalDemo && activatedNotice && (
               <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-200">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
                   <p className="font-medium">{activatedNotice}</p>
-                  <Link href="/" className="mt-1 inline-flex items-center gap-1 font-semibold underline">
+                  <Link href="/home" className="mt-1 inline-flex items-center gap-1 font-semibold underline">
                     Ir para o painel <ArrowRight className="h-3 w-3" />
                   </Link>
                 </div>
@@ -436,19 +527,116 @@ export function PlansShowcase() {
             )}
           </div>
 
-          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
+          <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+            {/* Recomendador automático de plano mais barato */}
+            {cheaperRecommendation && (
+              <div
+                role="status"
+                className="space-y-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <PiggyBank className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-emerald-900 dark:text-emerald-100">
+                      Sai mais barato no plano {cheaperRecommendation.planName}
+                    </p>
+                    <p className="leading-relaxed text-emerald-800/90 dark:text-emerald-200/90">
+                      Economize{' '}
+                      <strong className="font-mono font-semibold">
+                        {cycle === 'annual'
+                          ? `${formatBRL(cheaperRecommendation.savingsPerYearBrl)}/ano`
+                          : `${formatBRL(cheaperRecommendation.savingsPerMonthBrl)}/mês`}
+                      </strong>
+                      {cycle === 'annual' && (
+                        <>
+                          {' '}
+                          (<span className="font-mono">{formatBRL(cheaperRecommendation.savingsPerMonthBrl)}/mês</span>)
+                        </>
+                      )}{' '}
+                      mantendo os mesmos módulos
+                      {draft.addOns.aiCopilot ? ' e o add-on IA' : ''}.
+                    </p>
+                    {cheaperRecommendation.extraFeaturesIncluded.length > 0 && (
+                      <p className="text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
+                        Inclui também{' '}
+                        {cheaperRecommendation.extraFeaturesIncluded
+                          .map((f) => FEATURE_LABELS[f])
+                          .join(' e ')}{' '}
+                        sem custo extra.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectTier(cheaperRecommendation.recommendedTier)}
+                  className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-emerald-600/35 bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:border-emerald-400/30 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Trocar para {cheaperRecommendation.planName}</span>
+                </button>
+              </div>
+            )}
+
+            {checkoutNotice && (
+              <div
+                role={checkoutNotice.tone === 'error' ? 'alert' : 'status'}
+                className={cn(
+                  'flex items-start gap-2 rounded-xl border p-3 text-xs leading-relaxed',
+                  checkoutNotice.tone === 'info'
+                    ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-900 dark:text-cyan-100'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200',
+                )}
+              >
+                {checkoutNotice.tone === 'info' ? (
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <div className="space-y-1">
+                  <p>{checkoutNotice.message}</p>
+                  {checkoutNotice.tone === 'info' && (
+                    <Link
+                      href="/settings/plan"
+                      className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+                    >
+                      Resgatar código Beta em Configurações
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+
             <Button
               variant="primary"
               size="md"
               className="w-full"
-              disabled={enabledFeatures.length === 0}
-              onClick={() => handleActivate(false)}
+              disabled={enabledFeatures.length === 0 || isStartingCheckout}
+              onClick={() => void handleActivate(false)}
             >
-              Ativar plano neste navegador
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              {isStartingCheckout ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Iniciando checkout…</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {allowLocalDemo ? 'Ativar plano neste navegador' : 'Testar 14 dias grátis'}
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </>
+              )}
             </Button>
+
             <p className="text-center text-[11px] text-[var(--text-muted)]">
-              Pronto para conectar checkout real na v2.0. Atualmente sem cobrança.
+              {allowLocalDemo
+                ? 'Modo local de demonstração ativo neste ambiente.'
+                : '14 dias grátis · cobrança só no 15º dia. Cancele antes sem pagar nada.'}
             </p>
           </div>
         </aside>

@@ -42,15 +42,18 @@ export const SEARCH_GROUP_LABELS: Record<SearchEntryKind, string> = {
 };
 
 export const ROUTE_ENTRIES: SearchEntry[] = [
-  { id: 'route-home', kind: 'route', title: 'Visão Geral', href: '/', keywords: 'dashboard inicio home' },
-  { id: 'route-finance', kind: 'route', title: 'Financeiro', href: '/financeiro', keywords: 'lançamentos entradas saídas contas' },
-  { id: 'route-routine', kind: 'route', title: 'Rotina Semanal', href: '/rotina', keywords: 'hábitos tarefas agenda grade' },
-  { id: 'route-performance', kind: 'route', title: 'Performance', href: '/performance', keywords: 'metas aderência consistência' },
-  { id: 'route-settings', kind: 'route', title: 'Conta & Perfil', href: '/configuracoes', keywords: 'configurações foto avatar perfil' },
-  { id: 'route-appearance', kind: 'route', title: 'Aparência & Dashboard', href: '/configuracoes/aparencia', keywords: 'tema densidade widgets' },
-  { id: 'route-rules', kind: 'route', title: 'Regras & Metas', href: '/configuracoes/regras', keywords: 'pesos meta sobra' },
-  { id: 'route-plan', kind: 'route', title: 'Plano & Recursos', href: '/configuracoes/plano', keywords: 'assinatura upgrade finanças rotina completo ia copiloto' },
-  { id: 'route-integrations', kind: 'route', title: 'Integrações (OAuth)', href: '/configuracoes/integracoes', keywords: 'google outlook calendário email ia lembretes' },
+  { id: 'route-home', kind: 'route', title: 'Visão Geral', href: '/home', keywords: 'dashboard inicio home' },
+  { id: 'route-finance', kind: 'route', title: 'Financeiro', href: '/finances', keywords: 'lançamentos entradas saídas contas financeiro financas' },
+  { id: 'route-routine', kind: 'route', title: 'Rotina Semanal', href: '/routine', keywords: 'hábitos tarefas agenda grade rotina' },
+  { id: 'route-performance', kind: 'route', title: 'Performance', href: '/performance', keywords: 'metas aderência consistência goals' },
+  { id: 'route-assistant', kind: 'route', title: 'Assistente IA', href: '/assistant', keywords: 'ia ai copiloto chat automacao assistente' },
+  { id: 'route-settings', kind: 'route', title: 'Conta & Perfil', href: '/settings', keywords: 'configurações foto avatar perfil settings' },
+  { id: 'route-appearance', kind: 'route', title: 'Aparência & Dashboard', href: '/settings/appearance', keywords: 'tema densidade widgets aparencia' },
+  { id: 'route-rules', kind: 'route', title: 'Regras & Metas', href: '/settings/rules', keywords: 'pesos meta sobra regras' },
+  { id: 'route-data', kind: 'route', title: 'Dados & Backup', href: '/settings/data', keywords: 'exportar importar json xlsx backup dados' },
+  { id: 'route-plan', kind: 'route', title: 'Plano & Recursos', href: '/settings/plan', keywords: 'assinatura upgrade finanças rotina completo ia copiloto plano' },
+  { id: 'route-ai', kind: 'route', title: 'IA & Automações', href: '/settings/ai', keywords: 'ia groq gemini claude openrouter byok automacoes' },
+  { id: 'route-integrations', kind: 'route', title: 'Integrações (OAuth)', href: '/settings/integrations', keywords: 'google outlook calendário email ia lembretes integracoes' },
   { id: 'route-login', kind: 'route', title: 'Login & Sessão', href: '/login', keywords: 'entrar sair conta' },
 ];
 
@@ -79,7 +82,7 @@ export function buildSearchIndex(
         kind: 'income',
         title: inc.description,
         subtitle: `${formatBRL(inc.amount)} · ${inc.category} · ${getMonthLabel(key)}`,
-        href: '/financeiro',
+        href: '/finances',
         monthKey: key,
         keywords: `${inc.paymentMethod} ${inc.status}`,
       });
@@ -90,7 +93,7 @@ export function buildSearchIndex(
         kind: 'expense',
         title: exp.description,
         subtitle: `${formatBRL(exp.amount)} · ${exp.category} · ${getMonthLabel(key)}`,
-        href: '/financeiro',
+        href: '/finances',
         monthKey: key,
         keywords: `${exp.paymentMethod} ${exp.status} ${exp.isFixed ? 'fixa' : 'variável'}`,
       });
@@ -103,7 +106,7 @@ export function buildSearchIndex(
       kind: 'goal',
       title: goal.name,
       subtitle: `Meta de ${formatBRL(goal.targetAmount)} · ${goal.category}`,
-      href: '/financeiro',
+      href: '/finances',
       keywords: goal.priority,
     });
   }
@@ -124,7 +127,7 @@ export function buildSearchIndex(
       kind: 'task',
       title: t.title,
       subtitle: `${t.completedCount}/${t.targetCount} · ${routine.categories[t.category]?.label ?? t.category}${t.isCompleted ? ' · concluída' : ''}`,
-      href: '/rotina',
+      href: '/routine',
     });
   }
 
@@ -134,7 +137,7 @@ export function buildSearchIndex(
       kind: 'habit',
       title: h.title,
       subtitle: `Meta ${h.targetDaysPerWeek}x/semana · ${routine.categories[h.category]?.label ?? h.category}`,
-      href: '/rotina',
+      href: '/routine',
     });
   }
 

@@ -87,7 +87,7 @@ export function UpgradeNotice({
             {isAi ? 'Ativar IA (teste)' : `Mudar para ${PLANS[upgrade.planTier].shortName} (teste)`}
           </Button>
         )}
-        <Link href="/configuracoes/plano" className={buttonClasses('outline', compact ? 'xs' : 'sm')}>
+        <Link href="/settings/plan" className={buttonClasses('outline', compact ? 'xs' : 'sm')}>
           Comparar planos
         </Link>
       </div>

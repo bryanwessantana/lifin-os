@@ -23,6 +23,7 @@ describe('Smart Quick Add parser', () => {
     assert.ok(res);
     assert.equal(res.kind, 'EXPENSE');
     if (res.kind === 'EXPENSE') {
+      assert.equal(res.description, 'Almoço');
       assert.equal(res.amount, 35);
       assert.equal(res.paymentMethod, 'VR');
       assert.equal(res.category, 'Alimentação');
@@ -47,6 +48,71 @@ describe('Smart Quick Add parser', () => {
     if (res.kind === 'ROUTINE_TASK') {
       assert.equal(res.category, 'ESTUDOS');
     }
+  });
+
+  it('cleans orphan commas and extracts status from "internet do celular, serviços, 150, débito, pago"', () => {
+    const res = parseQuickAddInput('internet do celular, serviços, 150, débito, pago', goals);
+    assert.ok(res);
+    assert.equal(res.kind, 'EXPENSE');
+    if (res.kind === 'EXPENSE') {
+      assert.equal(res.description, 'Internet do celular, serviços');
+      assert.equal(res.amount, 150);
+      assert.equal(res.category, 'Assinaturas');
+      assert.equal(res.paymentMethod, 'Débito');
+      assert.equal(res.status, 'PAGO');
+    }
+  });
+
+  it('recognizes pending status and cleans description for "Fatura cartão, lazer, 920, crédito, pendente"', () => {
+    const res = parseQuickAddInput('Fatura cartão, lazer, 920, crédito, pendente', goals);
+    assert.ok(res);
+    assert.equal(res.kind, 'EXPENSE');
+    if (res.kind === 'EXPENSE') {
+      assert.equal(res.description, 'Fatura cartão, lazer');
+      assert.equal(res.amount, 920);
+      assert.equal(res.category, 'Lazer');
+      assert.equal(res.paymentMethod, 'Crédito');
+      assert.equal(res.status, 'PENDENTE');
+    }
+  });
+
+  it('maps reserva/metas and strips trailing prepositions in "Viagem europa, reserva/metas, 2027, pago por pix"', () => {
+    const res = parseQuickAddInput('Viagem europa, reserva/metas, 2027, pago por pix', goals);
+    assert.ok(res);
+    assert.equal(res.kind, 'EXPENSE');
+    if (res.kind === 'EXPENSE') {
+      assert.equal(res.description, 'Viagem europa, reserva/metas');
+      assert.equal(res.amount, 2027);
+      assert.equal(res.category, 'Reserva / Metas');
+      assert.equal(res.paymentMethod, 'Pix');
+      assert.equal(res.status, 'PAGO');
+    }
+  });
+
+  it('handles status phrases ("a pagar", "em aberto", "recebido") and trailing prepositions', () => {
+    const aPagar = parseQuickAddInput('Aluguel, 1500, no boleto, a pagar', goals);
+    assert.ok(aPagar && aPagar.kind === 'EXPENSE');
+    assert.equal(aPagar.description, 'Aluguel');
+    assert.equal(aPagar.status, 'PENDENTE');
+    assert.equal(aPagar.paymentMethod, 'Boleto');
+
+    const emAberto = parseQuickAddInput('Conta de luz 220 com pix em aberto', goals);
+    assert.ok(emAberto && emAberto.kind === 'EXPENSE');
+    assert.equal(emAberto.description, 'Conta de luz');
+    assert.equal(emAberto.status, 'PENDENTE');
+    assert.equal(emAberto.paymentMethod, 'Pix');
+
+    const recebido = parseQuickAddInput('Freela site, 1200, em pix, recebido', goals);
+    assert.ok(recebido && recebido.kind === 'INCOME');
+    assert.equal(recebido.description, 'Site');
+    assert.equal(recebido.status, 'PAGO');
+    assert.equal(recebido.category, 'Freelance');
+
+    const aporteWithoutGoals = parseQuickAddInput('Aporte meta carro, 600, de pix', []);
+    assert.ok(aporteWithoutGoals && aporteWithoutGoals.kind === 'EXPENSE');
+    assert.equal(aporteWithoutGoals.description, 'Meta carro');
+    assert.equal(aporteWithoutGoals.category, 'Reserva / Metas');
+    assert.equal(aporteWithoutGoals.paymentMethod, 'Pix');
   });
 });
 

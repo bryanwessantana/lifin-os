@@ -1,3 +1,5 @@
+export type AppLanguage = 'pt-BR' | 'en';
+
 export interface AccountProfile {
   displayName: string;
   avatarInitials: string;
@@ -7,6 +9,7 @@ export interface AccountProfile {
   avatarUrl?: string;
   timezone: string;
   currency: 'BRL';
+  language?: AppLanguage;
 }
 
 /** Sem senha própria: só OAuth de terceiros ou modo local/demo. */
@@ -39,6 +42,7 @@ export interface AuthSession {
 
 export type IntegrationId = 'calendar' | 'email' | 'reminders' | 'ai';
 export type OAuthProviderId = 'google' | 'microsoft' | 'openrouter';
+export type AiProviderId = 'groq' | 'gemini' | 'anthropic' | 'openrouter';
 
 /**
  * - disconnected: nunca conectado / desconectado
@@ -119,6 +123,7 @@ export const DEFAULT_ACCOUNT_PROFILE: AccountProfile = {
   avatarInitials: 'UE',
   timezone: 'America/Sao_Paulo',
   currency: 'BRL',
+  language: 'pt-BR',
 };
 
 export const DEFAULT_AUTH_SESSION: AuthSession = {
