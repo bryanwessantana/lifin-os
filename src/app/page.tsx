@@ -14,7 +14,9 @@ import { PresentationHeader } from '@/components/marketing/PresentationHeader';
 import { PricingSection } from '@/components/marketing/PricingSection';
 
 export const metadata: Metadata = {
-  title: 'Apresentação',
+  title: {
+    absolute: 'LiFin OS — Finanças, metas e rotina em sincronia',
+  },
   description:
     'Seu dinheiro, suas metas e sua rotina operando em sincronia com assistente IA multimodal na nuvem.',
 };
