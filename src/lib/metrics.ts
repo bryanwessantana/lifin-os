@@ -22,6 +22,37 @@ const round1 = (v: number) => Math.round((v + Number.EPSILON) * 10) / 10;
 const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 const pct = (part: number, whole: number) => (whole > 0 ? round1((part / whole) * 100) : 0);
 
+/**
+ * Converte valores não negativos em percentuais inteiros que somam exatamente 100%
+ * quando há total positivo, ajustando o resíduo de arredondamento na maior fatia.
+ */
+export function roundPercentagesTo100(values: number[]): number[] {
+  const safe = values.map((v) => Math.max(0, v));
+  const total = safe.reduce((sum, v) => sum + v, 0);
+  if (total <= 0) {
+    return safe.map(() => 0);
+  }
+
+  const rounded = safe.map((v) => Math.round((v / total) * 100));
+  const diff = 100 - rounded.reduce((sum, p) => sum + p, 0);
+
+  if (diff !== 0) {
+    let targetIdx = -1;
+    let maxVal = -1;
+    for (let i = 0; i < safe.length; i++) {
+      if (safe[i] > 0 && safe[i] > maxVal) {
+        maxVal = safe[i];
+        targetIdx = i;
+      }
+    }
+    if (targetIdx >= 0) {
+      rounded[targetIdx] = Math.max(0, rounded[targetIdx] + diff);
+    }
+  }
+
+  return rounded;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Financeiro                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -35,6 +66,9 @@ export interface FinanceRouteMetrics {
   fixedPercent: number;
   variablePercent: number;
   goalsPercent: number;
+  fixedRoundedPercent: number;
+  variableRoundedPercent: number;
+  goalsRoundedPercent: number;
   paidAmount: number;
   pendingAmount: number;
   paidPercent: number;
@@ -61,6 +95,9 @@ export function calculateFinanceRouteMetrics(
   }
 
   const total = summary.totalExpenses;
+  const [fixedRoundedPercent, variableRoundedPercent, goalsRoundedPercent] =
+    roundPercentagesTo100([fixedAmount, variableAmount, goalsAmount]);
+
   return {
     savingsRate: summary.totalIncomes > 0 ? round1((summary.surplus / summary.totalIncomes) * 100) : 0,
     surplus: summary.surplus,
@@ -70,6 +107,9 @@ export function calculateFinanceRouteMetrics(
     fixedPercent: pct(fixedAmount, total),
     variablePercent: pct(variableAmount, total),
     goalsPercent: pct(goalsAmount, total),
+    fixedRoundedPercent,
+    variableRoundedPercent,
+    goalsRoundedPercent,
     paidAmount: summary.paidExpenses,
     pendingAmount: summary.pendingExpenses,
     paidPercent: pct(summary.paidExpenses, total),

@@ -2,6 +2,9 @@
 
 import { RotateCcw } from 'lucide-react';
 import { useState } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
 import type { WeeklyRoutineMetrics } from '@/lib/calculations';
 import { formatDateBR, formatPercent } from '@/lib/format';
 
@@ -50,17 +53,33 @@ export function RoutineSummaryHeader({
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between shadow-xs">
-        <div>
+      <Card className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex items-center justify-between gap-2">
           <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
             {weekLabel}
           </h1>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onResetRoutine}
+            className="h-9 sm:hidden"
+            icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
+          >
+            Restaurar
+          </Button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
-            <span>Início (dd/mm/aaaa):</span>
-            <input
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
+            <label
+              htmlFor="routine-week-start"
+              className="text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap"
+            >
+              Início (dd/mm/aaaa)
+            </label>
+            <Input
+              id="routine-week-start"
+              inputSize="sm"
               type="text"
               inputMode="numeric"
               maxLength={10}
@@ -73,69 +92,64 @@ export function RoutineSummaryHeader({
                 }
               }}
               placeholder="dd/mm/aaaa"
-              className="w-24 bg-transparent font-mono text-xs font-medium text-[var(--text-primary)] focus:outline-none"
+              className="h-10 w-32 font-mono sm:h-9 sm:w-28"
             />
-          </label>
+          </div>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={onResetRoutine}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-amber-600 dark:hover:text-amber-300"
+            className="hidden h-9 sm:inline-flex"
+            icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
           >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Restaurar
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
 
       {/* KPIs da Semana */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xs">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-            Weekly Tasks
-          </span>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-cyan-600 dark:text-cyan-400">
+        <Card className="p-5">
+          <span className="text-xs font-medium text-[var(--text-muted)]">Weekly Tasks</span>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
             {formatPercent(metrics.weeklyTasksPercent)}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
             <div
               className="h-full rounded-full bg-cyan-500 transition-all duration-300"
               style={{ width: `${Math.min(100, metrics.weeklyTasksPercent)}%` }}
             />
           </div>
-        </div>
+        </Card>
 
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xs">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
+        <Card className="p-5">
+          <span className="text-xs font-medium text-[var(--text-muted)]">
             Daily Tasks (Seg–Dom)
           </span>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
             {formatPercent(metrics.dailyTasksAveragePercent)}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
             <div
               className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-              style={{
-                width: `${Math.min(100, metrics.dailyTasksAveragePercent)}%`,
-              }}
+              style={{ width: `${Math.min(100, metrics.dailyTasksAveragePercent)}%` }}
             />
           </div>
-        </div>
+        </Card>
 
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xs">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-            Índice Combinado
-          </span>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-amber-600 dark:text-amber-400">
+        <Card className="p-5">
+          <span className="text-xs font-medium text-[var(--text-muted)]">Índice Combinado</span>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
             {formatPercent(metrics.combinedIndex)}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
             <div
               className="h-full rounded-full bg-amber-500 transition-all duration-300"
               style={{ width: `${Math.min(100, metrics.combinedIndex)}%` }}
             />
           </div>
-        </div>
+        </Card>
       </div>
     </section>
   );

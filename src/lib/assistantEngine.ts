@@ -415,7 +415,7 @@ export function interpretPromptLine(line: string, input: AssistantInput): Draft[
             amount: quick.amount,
             date,
             paymentMethod: quick.paymentMethod,
-            status: 'PAGO',
+            status: quick.status,
             isPlanned: quick.isPlanned,
             isFixed: false,
           },

@@ -23,10 +23,11 @@ import {
   createPkceChallenge,
   generateRandomToken,
   getIntegrationDef,
+  getRequiredScopeIds,
   startAuthorization,
   type IntegrationScopeDef,
 } from '@/lib/oauth';
-import type { IntegrationId, OAuthProviderId } from '@/types/settings';
+import type { IntegrationId, OAuthConnection, OAuthProviderId } from '@/types/settings';
 
 export function ProviderMark({ id, size = 'sm' }: { id: OAuthProviderId; size?: 'sm' | 'md' }) {
   return <ProviderIcon provider={id} size={size === 'sm' ? 'xs' : 'md'} />;
@@ -85,6 +86,12 @@ function ScopeRow({
 
 interface OAuthConnectDialogProps {
   integrationId: IntegrationId | null;
+  /** Quando definido (ex.: conta Google ou Microsoft no Neon), restringe o diálogo ao provedor da conta. */
+  forcedProvider?: OAuthProviderId;
+  /** Título contextual da integração (ex.: Google Calendar, Gmail, Outlook Mail). */
+  displayTitle?: string;
+  /** Conexão real vinda de `GET /api/integrations` quando `isCloudSession === true`. */
+  liveConnection?: OAuthConnection;
   onClose: () => void;
   onResult: (integrationId: IntegrationId, message: string) => void;
 }
@@ -101,20 +108,34 @@ export function OAuthConnectDialog({ integrationId, ...props }: OAuthConnectDial
 
 function OAuthConnectDialogContent({
   integrationId,
+  forcedProvider,
+  displayTitle,
+  liveConnection,
   onClose,
   onResult,
 }: Omit<OAuthConnectDialogProps, 'integrationId'> & { integrationId: IntegrationId }) {
-  const { integrationsDraft, setIntegrationConnection, authSession } = useLifeOs();
-  const connection = integrationsDraft.connections[integrationId];
+  const { integrationsDraft, setIntegrationConnection, authSession, isCloudSession } = useLifeOs();
+  const connection = liveConnection ?? integrationsDraft.connections[integrationId];
   const def = getIntegrationDef(integrationId);
+  const titleLabel = displayTitle ?? def.title;
+  const availableProviders =
+    forcedProvider && def.providers.includes(forcedProvider) ? [forcedProvider] : def.providers;
+  const isRealCloudOAuth = isCloudSession && integrationId !== 'ai';
+  // Princípio do menor privilégio: em novas conexões, seleciona apenas os escopos obrigatórios.
   const initialScopes =
-    connection.requestedScopes.length > 0 ? connection.requestedScopes : def.scopes.map((s) => s.id);
+    connection.requestedScopes.length > 0
+      ? connection.requestedScopes
+      : getRequiredScopeIds(integrationId);
 
   const [providerId, setProviderId] = useState<OAuthProviderId>(() =>
-    connection.providerId && def.providers.includes(connection.providerId) ? connection.providerId : def.providers[0],
+    connection.providerId && availableProviders.includes(connection.providerId)
+      ? connection.providerId
+      : availableProviders[0],
   );
   const [selected, setSelected] = useState<string[]>(initialScopes);
-  const [step, setStep] = useState<'scopes' | 'consent'>(connection.status === 'awaiting_callback' ? 'consent' : 'scopes');
+  const [step, setStep] = useState<'scopes' | 'consent'>(
+    !isRealCloudOAuth && connection.status === 'awaiting_callback' ? 'consent' : 'scopes',
+  );
   const [granted, setGranted] = useState<string[]>(initialScopes);
   const [accountEmail, setAccountEmail] = useState(
     connection.accountEmail ?? (authSession.mode === 'oauth' ? authSession.email : ''),
@@ -126,6 +147,19 @@ function OAuthConnectDialogContent({
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...new Set([...list, id])] : list.filter((s) => s !== id));
 
   const begin = async () => {
+    if (isRealCloudOAuth) {
+      const connectUrl = new URL(
+        `/api/integrations/connect/${integrationId}`,
+        window.location.origin,
+      );
+      connectUrl.searchParams.set('provider', providerId);
+      if (selected.length > 0) {
+        connectUrl.searchParams.set('scopes', selected.join(','));
+      }
+      window.location.assign(connectUrl.toString());
+      return;
+    }
+
     const state = generateRandomToken(16);
     const verifier = generateRandomToken(32);
     const challenge = await createPkceChallenge(verifier);
@@ -171,10 +205,10 @@ function OAuthConnectDialogContent({
       onClose={onClose}
       size="lg"
       icon={step === 'scopes' ? <ShieldCheck /> : <ProviderMark id={providerId} />}
-      title={step === 'scopes' ? `Conectar ${def.title}` : `${provider.name} · Autorizar Life & Finance OS`}
+      title={step === 'scopes' ? `Conectar ${titleLabel}` : `${provider.name} · Autorizar LiFin OS`}
       description={
         step === 'scopes'
-          ? 'Escolha o provedor e exatamente o que o app pode ler ou escrever. Nada de colar chave de API.'
+          ? 'Escolha exatamente o que o app pode ler ou escrever (princípio do menor privilégio).'
           : 'Revise as permissões. Você pode desmarcar as opcionais.'
       }
       footer={
@@ -201,7 +235,7 @@ function OAuthConnectDialogContent({
           <fieldset>
             <legend className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Provedor</legend>
             <div className="grid gap-2 sm:grid-cols-2">
-              {def.providers.map((id) => (
+              {availableProviders.map((id) => (
                 <label
                   key={id}
                   className={cn(
@@ -235,8 +269,17 @@ function OAuthConnectDialogContent({
           <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-secondary)]">
             <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
             <p>
-              Tokens de acesso ficarão só no servidor (troca do <code className="font-mono">code</code> via callback). Nesta fase o callback é
-              simulado no navegador e nenhum token é gerado ou salvo.
+              {isRealCloudOAuth ? (
+                <>
+                  Você será redirecionado para a tela oficial do <strong>{provider.name}</strong>. Os tokens de acesso e renovação são cifrados com{' '}
+                  <code className="font-mono">AES-256-GCM</code> exclusivamente no servidor e nunca ficam no navegador.
+                </>
+              ) : (
+                <>
+                  Tokens de acesso ficarão só no servidor (troca do <code className="font-mono">code</code> via callback). No modo local o callback é
+                  simulado no navegador e nenhum token é gerado ou salvo.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -267,7 +310,7 @@ function OAuthConnectDialogContent({
           )}
 
           <div className="space-y-2">
-            <p className="text-xs font-semibold text-[var(--text-secondary)]">O Life &amp; Finance OS quer:</p>
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">O LiFin OS quer:</p>
             {requestedDefs.map((scope) => (
               <ScopeRow
                 key={scope.id}

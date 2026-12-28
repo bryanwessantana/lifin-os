@@ -26,6 +26,14 @@ export interface PlanSubscription {
   /** Módulos selecionados quando `planTier === 'custom'`. */
   customFeatures?: FeatureId[];
   billingCycle?: BillingCycle;
+  status?: string;
+  source?: string;
+  redeemedCode?: string;
+  trialEndsAt?: string;
+  currentPeriodEnd?: string;
+  cancelAtPeriodEnd?: boolean;
+  hasStripeCustomer?: boolean;
+  hasStripeSubscription?: boolean;
   updatedAt?: string;
   /** true enquanto o plano é só de teste (sem cobrança/backend). */
   simulated: boolean;
@@ -53,12 +61,12 @@ export interface AddOnDefinition {
 const FINANCE_FEATURES: FeatureId[] = ['finance', 'goals', 'monthPlanning'];
 const ROUTINE_FEATURES: FeatureId[] = ['routine', 'performance'];
 
-export const PLAN_ORDER: Exclude<PlanTier, 'custom'>[] = ['finance', 'routine', 'full'];
+export const PLAN_ORDER: Exclude<PlanTier, 'custom'>[] = ['routine', 'finance', 'full'];
 
 export const FEATURE_PRICES_BRL: Record<FeatureId, number> = {
-  finance: 12.9,
-  goals: 4.9,
-  monthPlanning: 4.9,
+  finance: 14.9,
+  goals: 5.9,
+  monthPlanning: 5.9,
   routine: 12.9,
   performance: 7.9,
   aiAssistant: 14.9,
@@ -76,7 +84,7 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     name: 'Apenas Finanças',
     shortName: 'Finanças',
     description: 'Entradas, saídas, contas fixas, metas financeiras e planejamento de meses.',
-    priceMonthlyBrl: 19.9,
+    priceMonthlyBrl: 24.9,
     features: FINANCE_FEATURES,
   },
   routine: {
@@ -248,6 +256,83 @@ export function calculateBillingPrice(
   };
 }
 
+export interface CheaperPlanRecommendation {
+  recommendedTier: Exclude<PlanTier, 'custom'>;
+  planName: string;
+  currentMonthlyEquivalentBrl: number;
+  recommendedMonthlyEquivalentBrl: number;
+  savingsPerMonthBrl: number;
+  savingsPerYearBrl: number;
+  extraFeaturesIncluded: FeatureId[];
+}
+
+/**
+ * Compara a seleção atual do Plano Personalizado contra todos os planos prontos
+ * que cobrem integralmente os módulos marcados. Retorna o plano pronto mais barato
+ * somente quando ele é estritamente mais econômico do que a seleção personalizada.
+ */
+export function getCheaperPlanRecommendation(
+  subscription: PlanSubscription,
+): CheaperPlanRecommendation | null {
+  if (subscription.planTier !== 'custom') return null;
+  const selectedModules = resolveCustomFeaturesWithDependencies(
+    subscription.customFeatures ?? [],
+  );
+  if (selectedModules.length === 0) return null;
+
+  const customBaseMonthly = selectedModules.reduce(
+    (sum, f) => sum + FEATURE_PRICES_BRL[f],
+    0,
+  );
+
+  const cheaperCandidates = PLAN_ORDER.map((id) => ({
+    tier: id,
+    plan: PLANS[id],
+  }))
+    .filter(
+      ({ plan }) =>
+        selectedModules.every((f) => plan.features.includes(f)) &&
+        plan.priceMonthlyBrl < customBaseMonthly - 0.001,
+    )
+    .sort((a, b) => a.plan.priceMonthlyBrl - b.plan.priceMonthlyBrl);
+
+  const best = cheaperCandidates[0];
+  if (!best) return null;
+
+  const cycle: BillingCycle = subscription.billingCycle ?? 'monthly';
+  const currentTotalMonthly = calculateSubscriptionPriceBrl(subscription);
+  const recommendedTotalMonthly = calculateSubscriptionPriceBrl({
+    ...subscription,
+    planTier: best.tier,
+  });
+
+  const currentBilling = calculateBillingPrice(currentTotalMonthly, cycle);
+  const recommendedBilling = calculateBillingPrice(recommendedTotalMonthly, cycle);
+
+  const savingsPerMonthBrl =
+    Math.round(
+      (currentBilling.monthlyEquivalentBrl - recommendedBilling.monthlyEquivalentBrl) * 100,
+    ) / 100;
+  const savingsPerYearBrl =
+    Math.round((currentBilling.annualTotalBrl - recommendedBilling.annualTotalBrl) * 100) / 100;
+
+  if (savingsPerMonthBrl <= 0) return null;
+
+  const extraFeaturesIncluded = best.plan.features.filter(
+    (f) => !selectedModules.includes(f),
+  );
+
+  return {
+    recommendedTier: best.tier,
+    planName: best.plan.name,
+    currentMonthlyEquivalentBrl: currentBilling.monthlyEquivalentBrl,
+    recommendedMonthlyEquivalentBrl: recommendedBilling.monthlyEquivalentBrl,
+    savingsPerMonthBrl,
+    savingsPerYearBrl,
+    extraFeaturesIncluded,
+  };
+}
+
 export function getEntitlements(subscription: PlanSubscription): Entitlements {
   const plan = PLANS[subscription.planTier] ?? PLANS.full;
   const baseFeatures =
@@ -274,8 +359,9 @@ export function getEntitlements(subscription: PlanSubscription): Entitlements {
 
 /** Rotas que exigem uma feature (prefixo). Rotas fora do mapa são livres. */
 export const ROUTE_FEATURES: Array<{ prefix: string; feature: FeatureId }> = [
-  { prefix: '/financeiro', feature: 'finance' },
-  { prefix: '/rotina', feature: 'routine' },
+  { prefix: '/finances', feature: 'finance' },
+  { prefix: '/routine', feature: 'routine' },
+  { prefix: '/goals', feature: 'performance' },
   { prefix: '/performance', feature: 'performance' },
 ];
 
@@ -367,6 +453,20 @@ export function sanitizePlanSubscription(raw: unknown): PlanSubscription {
     addOns: { aiCopilot: (addOns as Record<string, unknown>).aiCopilot === true },
     ...(customFeatures ? { customFeatures } : {}),
     billingCycle,
+    ...(typeof r.status === 'string' ? { status: r.status } : {}),
+    ...(typeof r.source === 'string' ? { source: r.source } : {}),
+    ...(typeof r.redeemedCode === 'string' ? { redeemedCode: r.redeemedCode } : {}),
+    ...(typeof r.trialEndsAt === 'string' ? { trialEndsAt: r.trialEndsAt } : {}),
+    ...(typeof r.currentPeriodEnd === 'string' ? { currentPeriodEnd: r.currentPeriodEnd } : {}),
+    ...(typeof r.cancelAtPeriodEnd === 'boolean'
+      ? { cancelAtPeriodEnd: r.cancelAtPeriodEnd }
+      : {}),
+    ...(typeof r.hasStripeCustomer === 'boolean'
+      ? { hasStripeCustomer: r.hasStripeCustomer }
+      : {}),
+    ...(typeof r.hasStripeSubscription === 'boolean'
+      ? { hasStripeSubscription: r.hasStripeSubscription }
+      : {}),
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
     simulated: true,
   };

@@ -381,6 +381,20 @@ export function getMissingScopes(connection: OAuthConnection): string[] {
   return connection.requestedScopes.filter((s) => !connection.grantedScopes.includes(s));
 }
 
+/** Indica se a autorização conectada atingiu `expiresAt` e precisa ser renovada. */
+export function isConnectionExpired(
+  connection: OAuthConnection,
+  now: Date = new Date(),
+): boolean {
+  if (connection.status !== 'connected' && connection.status !== 'partial') {
+    return false;
+  }
+  if (!connection.expiresAt) return false;
+  const expiresMs = Date.parse(connection.expiresAt);
+  if (Number.isNaN(expiresMs)) return false;
+  return expiresMs <= now.getTime();
+}
+
 export const CONNECTION_STATUS_LABELS: Record<ConnectionStatus, string> = {
   disconnected: 'Desconectado',
   awaiting_callback: 'Aguardando autorização',

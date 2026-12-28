@@ -82,8 +82,8 @@ export function ExcelImporterCard() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="cursor-pointer rounded-xl bg-cyan-600 dark:bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-white dark:text-slate-950 transition-colors hover:bg-cyan-500 dark:hover:bg-cyan-400">
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <label className="flex min-h-[40px] w-full cursor-pointer items-center justify-center rounded-xl bg-cyan-600 px-3.5 py-2 text-center text-xs font-semibold text-white transition-colors hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400 sm:min-h-0 sm:w-auto">
             {isParsing ? 'Lendo arquivo...' : 'Selecionar .xlsx'}
             <input
               ref={fileInputRef}
@@ -97,7 +97,7 @@ export function ExcelImporterCard() {
           <button
             type="button"
             onClick={loadExampleData}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-center text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] sm:min-h-0 sm:w-auto"
           >
             Carregar dados de exemplo
           </button>
@@ -107,7 +107,7 @@ export function ExcelImporterCard() {
               type="button"
               onClick={restoreLastBackup}
               title={`Backup criado em ${formatDateBR(lastBackupInfo.createdAt.slice(0, 10))} (${lastBackupInfo.reason})`}
-              className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20"
+              className="min-h-[40px] w-full rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-center text-xs font-semibold text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300 sm:min-h-0 sm:w-auto"
             >
               Restaurar backup anterior
             </button>
@@ -116,7 +116,7 @@ export function ExcelImporterCard() {
           <button
             type="button"
             onClick={clearLocalData}
-            className="rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-center text-xs text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 sm:min-h-0 sm:w-auto"
           >
             Limpar dados locais
           </button>
