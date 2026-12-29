@@ -11,6 +11,7 @@ import {
   generateSessionToken,
   getSessionCookieName,
   hashSessionToken,
+  resolveRequestOrigin,
   sanitizeNextPath,
   timingSafeEqualStrings,
 } from './server/authPrimitives';
@@ -53,20 +54,22 @@ describe('Autenticação Server-Side: Sessão, PKCE e Next Path', () => {
         state: 'state-123',
         codeVerifier: 'verifier-456',
         next: '/finances',
+        redirectUri: 'https://www.lifinos.app/api/oauth/callback/google',
         requestedScopes: ['identity'],
         createdAt: now,
       },
       secret,
     );
 
-    const valid = decodeOAuthTransaction(raw, { secret, nowMs: now + 60_000 });
+    const valid = decodeOAuthTransaction(raw, { secret, nowMs: now + 11 * 60_000 });
     assert.ok(valid);
     assert.equal(valid.provider, 'google');
     assert.equal(valid.state, 'state-123');
     assert.equal(valid.next, '/finances');
+    assert.equal(valid.redirectUri, 'https://www.lifinos.app/api/oauth/callback/google');
 
-    // Expirado (> 10 min)
-    assert.equal(decodeOAuthTransaction(raw, { secret, nowMs: now + 11 * 60_000 }), null);
+    // Expirado (> 15 min)
+    assert.equal(decodeOAuthTransaction(raw, { secret, nowMs: now + 16 * 60_000 }), null);
     // Assinatura adulterada
     assert.equal(decodeOAuthTransaction(`${raw}x`, { secret, nowMs: now + 1000 }), null);
     // Segredo errado
@@ -74,6 +77,25 @@ describe('Autenticação Server-Side: Sessão, PKCE e Next Path', () => {
       decodeOAuthTransaction(raw, { secret: 'different-secret-1234567890', nowMs: now + 1000 }),
       null,
     );
+  });
+
+  it('resolve a origem consistente da requisição via x-forwarded-host/proto (evita mismatch www/preview)', () => {
+    const vercelReq = {
+      url: 'http://internal/api/auth/start/google',
+      headers: new Headers({
+        'x-forwarded-host': 'www.lifinos.app',
+        'x-forwarded-proto': 'https',
+      }),
+    };
+    assert.equal(resolveRequestOrigin(vercelReq), 'https://www.lifinos.app');
+
+    const localReq = {
+      url: 'http://localhost:3000/api/auth/start/google',
+      headers: new Headers({
+        host: 'localhost:3000',
+      }),
+    };
+    assert.equal(resolveRequestOrigin(localReq), 'http://localhost:3000');
   });
 
   it('sanitiza nextPath contra open redirect e loop de login', () => {

@@ -6,6 +6,7 @@ import {
   generatePkcePair,
   isRequestSecure,
   requireSession,
+  resolveRequestOrigin,
   setOAuthTransactionCookie,
 } from '@/lib/server/auth';
 import {
@@ -16,18 +17,6 @@ import {
   type ProductivityProviderId,
 } from '@/lib/server/integrationsHelper';
 import { getProviderOAuthConfig } from '@/lib/server/oauthExchange';
-
-function resolveAppOrigin(request: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // fallback
-    }
-  }
-  return request.nextUrl.origin;
-}
 
 export async function GET(
   request: NextRequest,
@@ -45,7 +34,7 @@ export async function GET(
   const auth = await requireSession(request);
   if (!auth.ok) return auth.response;
 
-  const origin = resolveAppOrigin(request);
+  const origin = resolveRequestOrigin(request);
   const queryProvider = request.nextUrl.searchParams.get('provider');
   const providerId: ProductivityProviderId =
     queryProvider === 'microsoft'
@@ -99,6 +88,7 @@ export async function GET(
       state,
       codeVerifier,
       next: '/settings/integrations',
+      redirectUri,
       requestedScopes: requestedScopeIds,
       createdAt: Date.now(),
       purpose: 'integration',

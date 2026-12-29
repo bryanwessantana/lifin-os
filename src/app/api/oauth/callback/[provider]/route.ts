@@ -16,6 +16,7 @@ import {
   getSession,
   isRequestSecure,
   readOAuthTransactionCookie,
+  resolveRequestOrigin,
   sanitizeNextPath,
   setSessionCookie,
   timingSafeEqualStrings,
@@ -34,24 +35,12 @@ import type { AuthProviderId } from '@/types/settings';
 const SUPPORTED_AUTH_PROVIDERS = new Set<AuthProviderId>(['google', 'microsoft', 'apple']);
 const ALL_KNOWN_PROVIDERS = new Set(['google', 'microsoft', 'apple', 'openrouter']);
 
-function resolveAppOrigin(request: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // fallback
-    }
-  }
-  return request.nextUrl.origin;
-}
-
 function redirectToLoginError(
   request: NextRequest,
   provider: string,
   errorCode: string,
 ): NextResponse {
-  const loginUrl = new URL('/login', resolveAppOrigin(request));
+  const loginUrl = new URL('/login', resolveRequestOrigin(request));
   loginUrl.searchParams.set('provider', provider);
   loginUrl.searchParams.set('error', errorCode);
   const res = NextResponse.redirect(loginUrl, { status: 303 });
@@ -63,7 +52,7 @@ function redirectToIntegrationResult(
   request: NextRequest,
   params: { connected?: string; error?: string; integration?: string },
 ): NextResponse {
-  const url = new URL('/settings/integrations', resolveAppOrigin(request));
+  const url = new URL('/settings/integrations', resolveRequestOrigin(request));
   if (params.connected) url.searchParams.set('connected', params.connected);
   if (params.integration) url.searchParams.set('integration', params.integration);
   if (params.error) url.searchParams.set('integration_error', params.error);
@@ -130,8 +119,8 @@ async function handle(request: NextRequest, rawProvider: string, params: URLSear
     return redirectToLoginError(request, provider, 'invalid_state');
   }
 
-  const origin = resolveAppOrigin(request);
-  const redirectUri = `${origin}${getAuthCallbackPath(provider)}`;
+  const origin = resolveRequestOrigin(request);
+  const redirectUri = tx.redirectUri || `${origin}${getAuthCallbackPath(provider)}`;
 
   let profile;
   try {

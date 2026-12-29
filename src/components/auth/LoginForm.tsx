@@ -3,7 +3,7 @@
 import { AlertTriangle, Loader2, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ProviderIcon } from '@/components/auth/ProviderIcon';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/Button';
@@ -46,11 +46,40 @@ export function LoginForm() {
   };
 
   const [error, setError] = useState<string | null>(null);
-  const [startingProvider, setStartingProvider] = useState<AuthProviderId | null>(null);
+  const [startingState, setStartingState] = useState<{
+    provider: AuthProviderId;
+    forSearch: string;
+  } | null>(null);
+
+  // Qualquer mudança na query string (ex.: retorno com `?error=...`) libera os botões imediatamente
+  const startingProvider =
+    startingState && startingState.forSearch === searchString ? startingState.provider : null;
+
+  // Reseta o estado de carregamento ao voltar pelo bfcache do navegador (botão Voltar)
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setStartingState(null);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  // Timeout de segurança (15s): libera os botões caso o redirect OAuth não ocorra
+  useEffect(() => {
+    if (!startingProvider) return;
+    const timer = window.setTimeout(() => {
+      setStartingState(null);
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [startingProvider]);
 
   const start = (provider: AuthProviderId) => {
     setError(null);
-    setStartingProvider(provider);
+    setStartingState({ provider, forSearch: searchString });
     const startUrl = new URL(`/api/auth/start/${provider}`, window.location.origin);
     if (urlMeta.next && urlMeta.next !== '/home') {
       startUrl.searchParams.set('next', urlMeta.next);
