@@ -10,6 +10,7 @@ import {
   generateOAuthState,
   generatePkcePair,
   isRequestSecure,
+  resolveRequestOrigin,
   sanitizeNextPath,
   setOAuthTransactionCookie,
 } from '@/lib/server/auth';
@@ -17,18 +18,6 @@ import { getProviderOAuthConfig } from '@/lib/server/oauthExchange';
 import type { AuthProviderId } from '@/types/settings';
 
 const SUPPORTED_PROVIDERS = new Set<AuthProviderId>(['google', 'microsoft', 'apple']);
-
-function resolveAppOrigin(request: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // fallback para origin da requisição
-    }
-  }
-  return request.nextUrl.origin;
-}
 
 export async function GET(
   request: NextRequest,
@@ -39,7 +28,7 @@ export async function GET(
     return NextResponse.json({ error: 'unknown_provider' }, { status: 404 });
   }
   const provider = rawProvider as AuthProviderId;
-  const origin = resolveAppOrigin(request);
+  const origin = resolveRequestOrigin(request);
 
   const config = getProviderOAuthConfig(provider);
   if (!config || !isDatabaseConfigured()) {
@@ -87,6 +76,7 @@ export async function GET(
       codeVerifier,
       nonce,
       next,
+      redirectUri,
       requestedScopes,
       createdAt: Date.now(),
     },

@@ -7,7 +7,7 @@ export const OAUTH_TX_COOKIE_SECURE_NAME = '__Host-lifin_oauth_tx';
 export const OAUTH_TX_COOKIE_DEV_NAME = 'lifin_oauth_tx';
 
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 dias
-export const OAUTH_TX_TTL_SECONDS = 10 * 60; // 10 minutos
+export const OAUTH_TX_TTL_SECONDS = 15 * 60; // 15 minutos
 
 export interface OAuthTransactionPayload {
   provider: AuthProviderId;
@@ -15,6 +15,8 @@ export interface OAuthTransactionPayload {
   codeVerifier: string;
   nonce?: string;
   next: string;
+  /** `redirect_uri` exato enviado ao provedor no `/start` para garantir paridade no `/callback`. */
+  redirectUri?: string;
   requestedScopes: string[];
   createdAt: number;
   /** 'login' (padrão) ou 'integration' (OAuth incremental para integration_connections). */
@@ -90,6 +92,48 @@ export function sanitizeNextPath(raw: string | null | undefined): string {
     return '/home';
   }
   return trimmed;
+}
+
+/**
+ * Resolve a origem real da requisição (respeitando `x-forwarded-host` / `x-forwarded-proto`
+ * em proxies como Vercel) para que cookie de sessão/OAuth e `redirect_uri` usem sempre o
+ * mesmo host (`www` vs. apex, domínio customizado, preview ou `localhost`).
+ */
+export function resolveRequestOrigin(request: {
+  headers: Pick<Headers, 'get'>;
+  url: string;
+}): string {
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || request.headers.get('host')?.split(',')[0]?.trim();
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+
+  if (host) {
+    const isLocalHost =
+      host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.startsWith('[::1]');
+    const proto =
+      forwardedProto === 'http' || forwardedProto === 'https'
+        ? forwardedProto
+        : request.url.startsWith('https://')
+          ? 'https'
+          : !isLocalHost && process.env.NODE_ENV === 'production'
+            ? 'https'
+            : 'http';
+    return `${proto}://${host}`;
+  }
+
+  try {
+    return new URL(request.url).origin;
+  } catch {
+    const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+    if (configured) {
+      try {
+        return new URL(configured).origin;
+      } catch {
+        // ignore
+      }
+    }
+    return 'http://localhost:3000';
+  }
 }
 
 export function isHttpsUrl(urlOrOrigin?: string | null): boolean {
@@ -173,6 +217,11 @@ export function decodeOAuthTransaction(
       codeVerifier: parsed.codeVerifier,
       nonce: typeof parsed.nonce === 'string' ? parsed.nonce : undefined,
       next: sanitizeNextPath(parsed.next),
+      redirectUri:
+        typeof parsed.redirectUri === 'string' &&
+        (parsed.redirectUri.startsWith('https://') || parsed.redirectUri.startsWith('http://'))
+          ? parsed.redirectUri
+          : undefined,
       requestedScopes: Array.isArray(parsed.requestedScopes)
         ? parsed.requestedScopes.map(String)
         : [],
