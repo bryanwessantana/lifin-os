@@ -77,6 +77,7 @@ async function readSessionRawToken(request?: Request): Promise<string | undefine
 }
 
 export function isRequestSecure(request?: Request): boolean {
+  if (process.env.NODE_ENV === 'production') return true;
   if (!request) return isHttpsUrl(process.env.NEXT_PUBLIC_APP_URL);
   const proto = request.headers.get('x-forwarded-proto');
   if (proto) return proto.split(',')[0].trim() === 'https';
@@ -157,13 +158,16 @@ export function setOAuthTransactionCookie(
   payload: OAuthTransactionPayload,
   secure: boolean,
 ): void {
+  const isSecureCookie = process.env.NODE_ENV === 'production' || secure;
   const value = encodeOAuthTransaction(payload);
-  // Apple `form_post` envia POST cross-site; em HTTPS usa SameSite=None para o navegador reenviar o cookie.
-  const sameSite: 'lax' | 'none' = payload.provider === 'apple' && secure ? 'none' : 'lax';
-  response.cookies.set(getOAuthTxCookieName(secure), value, {
+  // Google/Microsoft usam redirect GET cross-site (SameSite=Lax obrigatório);
+  // Apple `form_post` usa POST cross-site (SameSite=None em HTTPS).
+  const sameSite: 'lax' | 'none' =
+    payload.provider === 'apple' && isSecureCookie ? 'none' : 'lax';
+  response.cookies.set(getOAuthTxCookieName(isSecureCookie), value, {
     httpOnly: true,
     sameSite,
-    secure,
+    secure: isSecureCookie,
     path: '/',
     maxAge: OAUTH_TX_TTL_SECONDS,
   });
