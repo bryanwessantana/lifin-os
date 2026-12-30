@@ -33,7 +33,7 @@ export function PublicNavbar() {
   };
 
   return (
-    <div className="sticky top-0 z-40 px-3 pt-2.5 sm:px-6 sm:pt-3 lg:px-8">
+    <div className="sticky top-0 z-40 px-3 pt-[calc(0.625rem+env(safe-area-inset-top))] sm:px-6 sm:pt-[calc(0.75rem+env(safe-area-inset-top))] lg:px-8">
       <header className="mx-auto max-w-6xl rounded-2xl border border-[var(--border-subtle)]/90 bg-[var(--bg-surface)]/85 shadow-[var(--shadow-elevated)] backdrop-blur-md">
         <div className="flex h-14 items-center justify-between gap-2 px-3 sm:h-[60px] sm:gap-4 sm:px-5">
           {/* Esquerda: Logo */}
