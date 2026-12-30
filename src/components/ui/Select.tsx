@@ -24,7 +24,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
           hasError
             ? 'border-rose-500/60 focus-visible:ring-rose-500/50'
             : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus:border-[var(--brand-primary)]',
-          selectSize === 'sm' ? 'h-9 pl-3 text-xs' : 'h-10 pl-3.5 text-sm',
+          selectSize === 'sm' ? 'h-9 pl-3 text-base md:text-xs' : 'h-10 pl-3.5 text-base md:text-sm',
           className,
         )}
         {...props}

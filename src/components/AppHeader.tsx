@@ -43,7 +43,8 @@ export function AppHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <Link href="/home" aria-label="LiFin OS" className="shrink-0 md:hidden">
             <BrandMark size="xs" />
@@ -115,6 +116,7 @@ export function AppHeader() {
           </button>
 
           <ProfileWorkspaceMenu isSettingsActive={isSettings} />
+        </div>
         </div>
       </header>
 
