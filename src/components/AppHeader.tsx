@@ -4,12 +4,12 @@ import { Monitor, Moon, Plus, Search, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BrandMark } from '@/components/BrandMark';
-import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { Kbd } from '@/components/ui/Kbd';
+import { ProfileWorkspaceMenu } from '@/components/WorkspaceSwitcher';
 import { useLifeOs } from '@/context/LifeOsContext';
-import { cn } from '@/lib/cn';
 import { getRouteTitleLocalized, t } from '@/lib/i18n';
+import { getWorkspaceCopy } from '@/lib/workspaceLabels';
 
 export function AppHeader() {
   const pathname = usePathname();
@@ -19,13 +19,17 @@ export function AppHeader() {
     setCommandPaletteOpen,
     setQuickAddOpen,
     accountProfile,
+    activeWorkspace,
     storageError,
     clearStorageError,
   } = useLifeOs();
 
   const lang = accountProfile.language;
   const meta = getRouteTitleLocalized(pathname, lang);
-  const firstName = accountProfile.displayName.trim().split(/\s+/)[0] || 'Usuário';
+  const wsCopy = getWorkspaceCopy(activeWorkspace.type, lang);
+  const displayTitle = wsCopy.navByHref[pathname] ?? meta.title;
+  const overviewSubtitle = t(lang, 'nav.overview');
+  const firstName = accountProfile.displayName.trim().split(/\s+/)[0] || (lang === 'en' ? 'User' : 'Usuário');
   const isOverview = pathname === '/home';
   const isSettings = pathname === '/settings' || pathname.startsWith('/settings/');
 
@@ -52,7 +56,7 @@ export function AppHeader() {
                   {t(lang, 'topbar.hello')}, {firstName}
                 </span>
                 <span className="hidden text-[11px] text-[var(--text-muted)] sm:block">
-                  {t(lang, 'topbar.overviewSubtitle')}
+                  {overviewSubtitle}
                 </span>
               </div>
             ) : (
@@ -64,7 +68,7 @@ export function AppHeader() {
                   </>
                 )}
                 <span className="truncate font-semibold tracking-tight text-[var(--text-primary)]">
-                  {meta.title}
+                  {displayTitle}
                 </span>
               </div>
             )}
@@ -77,7 +81,7 @@ export function AppHeader() {
             onClick={() => setCommandPaletteOpen(true)}
             title={`${t(lang, 'topbar.search')} (Ctrl/Cmd + K)`}
             aria-label={t(lang, 'topbar.search')}
-            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:h-9 sm:w-52 sm:justify-between sm:px-3"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:w-52 sm:justify-between sm:px-3"
           >
             <span className="flex items-center gap-2">
               <Search className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
@@ -91,7 +95,7 @@ export function AppHeader() {
           <Button
             variant="primary"
             size="sm"
-            className="h-10 w-10 px-0 sm:h-9 sm:w-auto sm:px-3"
+            className="h-9 w-9 px-0 sm:w-auto sm:px-3"
             onClick={() => setQuickAddOpen(true)}
             aria-label={t(lang, 'topbar.quick')}
             icon={<Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />}
@@ -110,22 +114,7 @@ export function AppHeader() {
             <ThemeIcon className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          <Link
-            href="/settings"
-            aria-label={`${accountProfile.displayName} · Configurações`}
-            title={`${accountProfile.displayName} · Configurações`}
-            className={cn(
-              'shrink-0 rounded-full transition-opacity hover:opacity-85',
-              isSettings && 'ring-2 ring-[var(--brand-primary)] ring-offset-2 ring-offset-[var(--bg-surface)]',
-            )}
-          >
-            <Avatar
-              src={accountProfile.avatarDataUrl ?? accountProfile.avatarUrl}
-              initials={accountProfile.avatarInitials}
-              name={accountProfile.displayName}
-              size="sm"
-            />
-          </Link>
+          <ProfileWorkspaceMenu isSettingsActive={isSettings} />
         </div>
       </header>
 

@@ -84,6 +84,40 @@ html.dark .lifin-hero-grid {
     linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
 }
 
+.lifin-assistant-spotlight {
+  background: radial-gradient(
+    560px circle at var(--mouse-x, 50%) var(--mouse-y, 28%),
+    rgba(6, 182, 212, 0.13),
+    rgba(16, 185, 129, 0.08) 42%,
+    transparent 74%
+  );
+  transition: opacity 240ms ease;
+}
+
+html.dark .lifin-assistant-spotlight {
+  background: radial-gradient(
+    600px circle at var(--mouse-x, 50%) var(--mouse-y, 28%),
+    rgba(34, 211, 238, 0.14),
+    rgba(16, 185, 129, 0.09) 42%,
+    transparent 74%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lifin-assistant-spotlight {
+    background: radial-gradient(
+      520px circle at 50% 25%,
+      rgba(6, 182, 212, 0.09),
+      rgba(16, 185, 129, 0.05) 45%,
+      transparent 75%
+    );
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
 html,
 body {
   overflow-x: clip;

@@ -1,13 +1,29 @@
 'use client';
 
-import { Monitor, Moon, Palette, RotateCcw, Sun } from 'lucide-react';
+import {
+  Check,
+  Monitor,
+  Moon,
+  Palette,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useState } from 'react';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Switch } from '@/components/ui/Switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import { t } from '@/lib/i18n';
+import { createLocalId } from '@/lib/ids';
 import {
   DEFAULT_CATEGORY_COLORS,
   DEFAULT_SERIES_COLORS,
@@ -17,7 +33,8 @@ import {
   type DashboardWidgetId,
   type PaymentMethodsChartType,
 } from '@/types/dashboard';
-import type { ExpenseCategory } from '@/types/finance';
+import type { ExpenseCategory, IncomeCategory } from '@/types/finance';
+import type { CustomFinanceCategory } from '@/types/performance';
 
 const WIDGET_LABELS: { id: DashboardWidgetId; label: string; description: string }[] = [
   {
@@ -43,6 +60,45 @@ const WIDGET_LABELS: { id: DashboardWidgetId; label: string; description: string
 ];
 
 const EXPENSE_CATEGORIES = Object.keys(DEFAULT_CATEGORY_COLORS) as ExpenseCategory[];
+const DEFAULT_INCOME_CATEGORIES: Array<{ name: IncomeCategory; color: string }> = [
+  { name: 'Salário', color: '#10b981' },
+  { name: 'Benefício', color: '#06b6d4' },
+  { name: '13º Salário', color: '#14b8a6' },
+  { name: 'Freelance', color: '#8b5cf6' },
+  { name: 'Reembolso', color: '#f59e0b' },
+  { name: 'Outros', color: '#64748b' },
+];
+
+function CircleColorPicker({
+  value,
+  onChange,
+  label,
+  size = 'md',
+}: {
+  value: string;
+  onChange: (hex: string) => void;
+  label: string;
+  size?: 'sm' | 'md';
+}) {
+  return (
+    <span
+      className={cn(
+        'relative inline-flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full ring-2 ring-[var(--border-subtle)] transition-transform hover:scale-105',
+        size === 'sm' ? 'h-6 w-6' : 'h-7 w-7',
+      )}
+      style={{ backgroundColor: value }}
+      title={`${label} (${value})`}
+    >
+      <input
+        type="color"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+      />
+    </span>
+  );
+}
 
 export default function ConfiguracoesAparenciaPage() {
   const {
@@ -52,6 +108,8 @@ export default function ConfiguracoesAparenciaPage() {
     density,
     setDensity,
     dashboardConfig,
+    performancePrefs,
+    updatePerformancePrefs,
     toggleDashboardWidget,
     changeDashboardChartType,
     updateDashboardColors,
@@ -63,6 +121,71 @@ export default function ConfiguracoesAparenciaPage() {
     ...DEFAULT_SERIES_COLORS,
     ...(dashboardConfig.seriesColors ?? {}),
   };
+
+  /* -------------------- CRUD de Categorias Personalizadas -------------------- */
+  const customCategories: CustomFinanceCategory[] = performancePrefs.customCategories ?? [];
+  const [catTab, setCatTab] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState('#06b6d4');
+  const [catError, setCatError] = useState<string | null>(null);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatColor, setEditCatColor] = useState('#06b6d4');
+
+  const handleAddCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+
+    const existingNames = [
+      ...(catTab === 'EXPENSE'
+        ? EXPENSE_CATEGORIES
+        : DEFAULT_INCOME_CATEGORIES.map((c) => c.name)),
+      ...customCategories.filter((c) => c.kind === catTab).map((c) => c.name),
+    ];
+    if (existingNames.some((n) => n.toLowerCase() === trimmed.toLowerCase())) {
+      setCatError('Já existe uma categoria com esse nome.');
+      return;
+    }
+
+    const nextItem: CustomFinanceCategory = {
+      id: createLocalId('cat'),
+      name: trimmed.slice(0, 48),
+      kind: catTab,
+      color: newCatColor,
+    };
+    updatePerformancePrefs({ customCategories: [...customCategories, nextItem] });
+    updateDashboardColors({ categoryColors: { [nextItem.name]: nextItem.color } });
+    setNewCatName('');
+    setCatError(null);
+  };
+
+  const startEditCategory = (cat: CustomFinanceCategory) => {
+    setEditingCatId(cat.id);
+    setEditCatName(cat.name);
+    setEditCatColor(cat.color);
+  };
+
+  const saveEditCategory = (id: string) => {
+    const trimmed = editCatName.trim();
+    if (!trimmed) return;
+    const next = customCategories.map((c) =>
+      c.id === id ? { ...c, name: trimmed.slice(0, 48), color: editCatColor } : c,
+    );
+    updatePerformancePrefs({ customCategories: next });
+    updateDashboardColors({ categoryColors: { [trimmed]: editCatColor } });
+    setEditingCatId(null);
+  };
+
+  const deleteCustomCategory = (id: string) => {
+    updatePerformancePrefs({
+      customCategories: customCategories.filter((c) => c.id !== id),
+    });
+    if (editingCatId === id) setEditingCatId(null);
+  };
+
+  const customExpenseCats = customCategories.filter((c) => c.kind === 'EXPENSE');
+  const customIncomeCats = customCategories.filter((c) => c.kind === 'INCOME');
 
   return (
     <div className="space-y-[var(--space-stack)] animate-fade-in">
@@ -293,11 +416,11 @@ export default function ConfiguracoesAparenciaPage() {
         </CardContent>
       </Card>
 
-      {/* Cores das legendas/séries e categorias */}
+      {/* Cores de séries e CRUD completo de categorias de despesas e receitas */}
       <Card>
         <CardHeader
           title="Cores de séries e categorias dos gráficos"
-          description="Personalize a paleta das legendas de Entradas, Saídas, Sobra e de cada categoria de despesa."
+          description="Personalize a paleta circular das séries principais e gerencie suas categorias de despesas e receitas."
           actions={
             <Button
               variant="ghost"
@@ -328,66 +451,350 @@ export default function ConfiguracoesAparenciaPage() {
                   { key: 'surplus', label: 'Sobra / Livre' },
                 ] as const
               ).map((series) => (
-                <label
+                <div
                   key={series.key}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2.5"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2.5"
                 >
                   <span className="text-xs font-medium text-[var(--text-primary)]">
                     {series.label}
                   </span>
-                  <span className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <span className="font-mono text-[11px] uppercase text-[var(--text-muted)]">
                       {seriesColors[series.key]}
                     </span>
-                    <input
-                      type="color"
-                      aria-label={`Cor de ${series.label}`}
+                    <CircleColorPicker
                       value={seriesColors[series.key]}
-                      onChange={(e) =>
+                      label={`Cor de ${series.label}`}
+                      onChange={(hex) =>
                         updateDashboardColors({
-                          seriesColors: { [series.key]: e.target.value },
+                          seriesColors: { [series.key]: hex },
                         })
                       }
-                      className="h-7 w-7 cursor-pointer rounded-md border-0 bg-transparent p-0"
                     />
-                  </span>
-                </label>
+                  </div>
+                </div>
               ))}
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-[var(--border-subtle)] pt-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Categorias de despesas
-            </p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {EXPENSE_CATEGORIES.map((category) => {
-                const color =
-                  dashboardConfig.categoryColors?.[category] ??
-                  DEFAULT_CATEGORY_COLORS[category];
-                return (
-                  <label
-                    key={category}
-                    className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 py-2"
-                  >
-                    <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                      {category}
-                    </span>
-                    <input
-                      type="color"
-                      aria-label={`Cor da categoria ${category}`}
-                      value={color}
-                      onChange={(e) =>
-                        updateDashboardColors({
-                          categoryColors: { [category]: e.target.value },
-                        })
-                      }
-                      className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
-                    />
-                  </label>
-                );
-              })}
-            </div>
+          <div className="space-y-4 border-t border-[var(--border-subtle)] pt-5">
+            <Tabs
+              value={catTab}
+              onValueChange={(v) => {
+                setCatTab(v as 'EXPENSE' | 'INCOME');
+                setCatError(null);
+              }}
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <TabsList aria-label="Tipo de categoria">
+                  <TabsTrigger value="EXPENSE">
+                    Despesas ({EXPENSE_CATEGORIES.length + customExpenseCats.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="INCOME">
+                    Receitas ({DEFAULT_INCOME_CATEGORIES.length + customIncomeCats.length})
+                  </TabsTrigger>
+                </TabsList>
+              </div>
+
+              {/* Formulário para criar nova categoria */}
+              <form
+                onSubmit={handleAddCategory}
+                className="mt-4 flex flex-col gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 sm:flex-row sm:items-center"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <CircleColorPicker
+                    value={newCatColor}
+                    onChange={setNewCatColor}
+                    label="Cor da nova categoria"
+                  />
+                  <Input
+                    inputSize="sm"
+                    type="text"
+                    required
+                    maxLength={48}
+                    value={newCatName}
+                    onChange={(e) => {
+                      setNewCatName(e.target.value);
+                      if (catError) setCatError(null);
+                    }}
+                    placeholder={
+                      catTab === 'EXPENSE'
+                        ? 'Nova categoria de despesa (ex.: Pets, Cursos, Viagens)…'
+                        : 'Nova categoria de receita (ex.: Dividendos, Consultoria)…'
+                    }
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  className="w-full shrink-0 sm:w-auto"
+                  icon={<Plus className="h-3.5 w-3.5" />}
+                >
+                  Adicionar categoria
+                </Button>
+              </form>
+
+              {catError && (
+                <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">{catError}</p>
+              )}
+
+              {/* Aba Despesas */}
+              <TabsContent value="EXPENSE" className="space-y-4 pt-2">
+                {customExpenseCats.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Suas categorias personalizadas
+                    </p>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {customExpenseCats.map((cat) => {
+                        const isEditing = editingCatId === cat.id;
+                        return (
+                          <div
+                            key={cat.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-[var(--bg-surface)] px-3 py-2"
+                          >
+                            {isEditing ? (
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <CircleColorPicker
+                                  size="sm"
+                                  value={editCatColor}
+                                  onChange={setEditCatColor}
+                                  label={`Cor de ${cat.name}`}
+                                />
+                                <Input
+                                  inputSize="sm"
+                                  value={editCatName}
+                                  onChange={(e) => setEditCatName(e.target.value)}
+                                  className="h-8"
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label="Salvar categoria"
+                                  onClick={() => saveEditCategory(cat.id)}
+                                  icon={<Check className="h-3.5 w-3.5 text-emerald-600" />}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label="Cancelar"
+                                  onClick={() => setEditingCatId(null)}
+                                  icon={<X className="h-3.5 w-3.5" />}
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <CircleColorPicker
+                                    size="sm"
+                                    value={cat.color}
+                                    label={`Cor da categoria ${cat.name}`}
+                                    onChange={(hex) => {
+                                      updatePerformancePrefs({
+                                        customCategories: customCategories.map((c) =>
+                                          c.id === cat.id ? { ...c, color: hex } : c,
+                                        ),
+                                      });
+                                      updateDashboardColors({
+                                        categoryColors: { [cat.name]: hex },
+                                      });
+                                    }}
+                                  />
+                                  <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                    {cat.name}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditCategory(cat)}
+                                    aria-label={`Editar ${cat.name}`}
+                                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteCustomCategory(cat.id)}
+                                    aria-label={`Excluir ${cat.name}`}
+                                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Categorias padrão de despesas
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {EXPENSE_CATEGORIES.map((category) => {
+                      const color =
+                        dashboardConfig.categoryColors?.[category] ??
+                        DEFAULT_CATEGORY_COLORS[category];
+                      return (
+                        <div
+                          key={category}
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 py-2"
+                        >
+                          <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                            {category}
+                          </span>
+                          <CircleColorPicker
+                            size="sm"
+                            value={color}
+                            label={`Cor da categoria ${category}`}
+                            onChange={(hex) =>
+                              updateDashboardColors({
+                                categoryColors: { [category]: hex },
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </TabsContent>
+
+              {/* Aba Receitas */}
+              <TabsContent value="INCOME" className="space-y-4 pt-2">
+                {customIncomeCats.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Suas categorias personalizadas
+                    </p>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {customIncomeCats.map((cat) => {
+                        const isEditing = editingCatId === cat.id;
+                        return (
+                          <div
+                            key={cat.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-[var(--bg-surface)] px-3 py-2"
+                          >
+                            {isEditing ? (
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <CircleColorPicker
+                                  size="sm"
+                                  value={editCatColor}
+                                  onChange={setEditCatColor}
+                                  label={`Cor de ${cat.name}`}
+                                />
+                                <Input
+                                  inputSize="sm"
+                                  value={editCatName}
+                                  onChange={(e) => setEditCatName(e.target.value)}
+                                  className="h-8"
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label="Salvar categoria"
+                                  onClick={() => saveEditCategory(cat.id)}
+                                  icon={<Check className="h-3.5 w-3.5 text-emerald-600" />}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label="Cancelar"
+                                  onClick={() => setEditingCatId(null)}
+                                  icon={<X className="h-3.5 w-3.5" />}
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <CircleColorPicker
+                                    size="sm"
+                                    value={cat.color}
+                                    label={`Cor da categoria ${cat.name}`}
+                                    onChange={(hex) => {
+                                      updatePerformancePrefs({
+                                        customCategories: customCategories.map((c) =>
+                                          c.id === cat.id ? { ...c, color: hex } : c,
+                                        ),
+                                      });
+                                      updateDashboardColors({
+                                        categoryColors: { [cat.name]: hex },
+                                      });
+                                    }}
+                                  />
+                                  <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                    {cat.name}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditCategory(cat)}
+                                    aria-label={`Editar ${cat.name}`}
+                                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteCustomCategory(cat.id)}
+                                    aria-label={`Excluir ${cat.name}`}
+                                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Categorias padrão de receitas
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {DEFAULT_INCOME_CATEGORIES.map((item) => {
+                      const color =
+                        dashboardConfig.categoryColors?.[item.name] ?? item.color;
+                      return (
+                        <div
+                          key={item.name}
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 py-2"
+                        >
+                          <span className="flex items-center gap-2 truncate text-xs font-medium text-[var(--text-primary)]">
+                            {item.name}
+                            <Badge tone="neutral" className="text-[10px]">
+                              Padrão
+                            </Badge>
+                          </span>
+                          <CircleColorPicker
+                            size="sm"
+                            value={color}
+                            label={`Cor da categoria ${item.name}`}
+                            onChange={(hex) =>
+                              updateDashboardColors({
+                                categoryColors: { [item.name]: hex },
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
           </div>
         </CardContent>
       </Card>

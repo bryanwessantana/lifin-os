@@ -2,14 +2,9 @@ import { eq } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { db, isDatabaseConfigured } from '@/db';
 import { subscriptions } from '@/db/schema';
+import { getBillingProvider } from '@/lib/providers/billing';
 import { requireSession } from '@/lib/server/auth';
-import {
-  STRIPE_TRIAL_DAYS,
-  buildStripeCheckoutLineItems,
-  getStripeClient,
-  isStripeConfigured,
-  validateStripeCheckoutInput,
-} from '@/lib/server/stripe';
+import { STRIPE_TRIAL_DAYS, validateStripeCheckoutInput } from '@/lib/server/stripe';
 
 function resolveAppOrigin(request: NextRequest): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -27,25 +22,15 @@ export async function POST(request: NextRequest) {
   const auth = await requireSession(request);
   if (!auth.ok) return auth.response;
 
-  if (!isStripeConfigured()) {
+  const billing = getBillingProvider('stripe');
+
+  if (!billing.isConfigured() || !isDatabaseConfigured()) {
     return NextResponse.json(
       {
         error: 'stripe_not_configured',
         configured: false,
         message:
           'O checkout com cartão (Stripe) ainda não foi ativado neste ambiente. Se você tiver um código Beta, resgate em Configurações → Plano.',
-      },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  const stripe = getStripeClient();
-  if (!stripe || !isDatabaseConfigured()) {
-    return NextResponse.json(
-      {
-        error: 'stripe_not_configured',
-        configured: false,
-        message: 'Checkout Stripe indisponível neste ambiente no momento.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -72,7 +57,6 @@ export async function POST(request: NextRequest) {
   const { userId, user } = auth.session;
 
   try {
-    // 1. Reutiliza ou cria o Stripe Customer do usuário logado
     const existingRows = await db
       .select({
         providerCustomerId: subscriptions.providerCustomerId,
@@ -81,59 +65,51 @@ export async function POST(request: NextRequest) {
       .where(eq(subscriptions.userId, userId))
       .limit(1);
 
-    let customerId = existingRows[0]?.providerCustomerId?.trim() || null;
+    const existingCustomerId = existingRows[0]?.providerCustomerId?.trim() || null;
+    const origin = resolveAppOrigin(request);
 
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email,
-        name: user.displayName,
-        metadata: { userId },
-      });
-      customerId = customer.id;
+    const result = await billing.createCheckoutSession({
+      userId,
+      userEmail: user.email,
+      userDisplayName: user.displayName,
+      existingCustomerId,
+      planTier: validated.data.planTier,
+      billingCycle: validated.data.billingCycle,
+      includeAiAddon: validated.data.includeAiAddon,
+      customFeatures: validated.data.customFeatures,
+      trialDays: STRIPE_TRIAL_DAYS,
+      successUrl: `${origin}/settings/plan?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancelUrl: `${origin}/settings/plan?checkout=canceled`,
+    });
 
+    if (!existingCustomerId && result.customerId) {
       const now = new Date();
       await db
         .insert(subscriptions)
         .values({
           userId,
-          providerCustomerId: customerId,
+          providerCustomerId: result.customerId,
           updatedAt: now,
         })
         .onConflictDoUpdate({
           target: subscriptions.userId,
           set: {
-            providerCustomerId: customerId,
+            providerCustomerId: result.customerId,
             updatedAt: now,
           },
         });
     }
 
-    const origin = resolveAppOrigin(request);
-    const metadata = {
-      userId,
-      planTier: validated.data.planTier,
-      billingCycle: validated.data.billingCycle,
-      includeAiAddon: validated.data.includeAiAddon ? 'true' : 'false',
-      customFeatures: validated.data.customFeatures.join(','),
-    };
-
-    const lineItems = buildStripeCheckoutLineItems(validated.data);
-
-    const checkoutSession = await stripe.checkout.sessions.create({
-      mode: 'subscription',
-      customer: customerId,
-      line_items: lineItems,
-      allow_promotion_codes: true,
-      metadata,
-      subscription_data: {
-        trial_period_days: STRIPE_TRIAL_DAYS,
-        metadata,
+    return NextResponse.json(
+      {
+        ok: true,
+        url: result.url,
+        sessionId: result.sessionId,
       },
-      success_url: `${origin}/settings/plan?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/settings/plan?checkout=canceled`,
-    });
-
-    if (!checkoutSession.url) {
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message === 'checkout_url_missing') {
       return NextResponse.json(
         {
           error: 'checkout_url_missing',
@@ -142,16 +118,6 @@ export async function POST(request: NextRequest) {
         { status: 502 },
       );
     }
-
-    return NextResponse.json(
-      {
-        ok: true,
-        url: checkoutSession.url,
-        sessionId: checkoutSession.id,
-      },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } },
-    );
-  } catch (err) {
     console.error('[POST /api/stripe/checkout] Erro ao criar sessão Stripe:', err);
     return NextResponse.json(
       {

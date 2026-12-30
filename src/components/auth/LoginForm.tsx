@@ -182,6 +182,24 @@ export function LoginForm() {
               </button>
             );
           })}
+
+          <p className="pt-1 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
+            Ao continuar, você concorda com os{' '}
+            <Link
+              href="/termos"
+              className="font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+            >
+              Termos de uso
+            </Link>{' '}
+            e a{' '}
+            <Link
+              href="/privacidade"
+              className="font-medium text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-2 transition-colors hover:text-[var(--text-primary)]"
+            >
+              Política de privacidade
+            </Link>
+            .
+          </p>
         </section>
 
         {/* Rodapé discreto */}

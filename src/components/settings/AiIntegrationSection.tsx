@@ -5,6 +5,7 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
@@ -31,6 +32,7 @@ const PROVIDER_META: Record<
     prefixHint: string;
     placeholder: string;
     defaultModelHint: string;
+    keysUrl: string;
   }
 > = {
   groq: {
@@ -39,6 +41,7 @@ const PROVIDER_META: Record<
     prefixHint: 'gsk_...',
     placeholder: 'gsk_••••••••••••••••••••••••',
     defaultModelHint: 'llama-3.3-70b-versatile',
+    keysUrl: 'https://console.groq.com/keys',
   },
   gemini: {
     label: 'Google Gemini',
@@ -46,6 +49,7 @@ const PROVIDER_META: Record<
     prefixHint: 'AIza...',
     placeholder: 'AIzaSy••••••••••••••••••••••',
     defaultModelHint: 'gemini-2.5-flash',
+    keysUrl: 'https://aistudio.google.com/apikey',
   },
   anthropic: {
     label: 'Claude (Anthropic)',
@@ -53,6 +57,7 @@ const PROVIDER_META: Record<
     prefixHint: 'sk-ant-...',
     placeholder: 'sk-ant-api03-•••••••••••••••',
     defaultModelHint: 'claude-sonnet-4-5',
+    keysUrl: 'https://console.anthropic.com/settings/keys',
   },
   openrouter: {
     label: 'OpenRouter',
@@ -60,6 +65,7 @@ const PROVIDER_META: Record<
     prefixHint: 'sk-or-...',
     placeholder: 'sk-or-v1-••••••••••••••••••••',
     defaultModelHint: 'openrouter/auto',
+    keysUrl: 'https://openrouter.ai/keys',
   },
 };
 
@@ -521,12 +527,23 @@ export function AiIntegrationSection() {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label
-                    htmlFor="ai-byok-key"
-                    className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-                  >
-                    Chave de API ({currentMeta.prefixHint}) — detecta provedor automaticamente ao colar
-                  </label>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="ai-byok-key"
+                      className="block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Chave de API ({currentMeta.prefixHint}) — detecta provedor automaticamente ao colar
+                    </label>
+                    <a
+                      href={currentMeta.keysUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+                    >
+                      Obter chave em {currentMeta.label}
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  </div>
                   <Input
                     id="ai-byok-key"
                     inputSize="sm"
@@ -546,6 +563,34 @@ export function AiIntegrationSection() {
                     className="font-mono"
                   />
                 </div>
+              </div>
+
+              {/* Atalhos diretos para criação/gerenciamento de API keys dos 4 provedores */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-medium text-[var(--text-muted)]">
+                  Criar / gerenciar chave:
+                </span>
+                {(['groq', 'gemini', 'anthropic', 'openrouter'] as AiProvider[]).map((id) => {
+                  const meta = PROVIDER_META[id];
+                  const active = provider === id;
+                  return (
+                    <a
+                      key={id}
+                      href={meta.keysUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium transition-colors',
+                        active
+                          ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
+                      )}
+                    >
+                      {meta.label}
+                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                    </a>
+                  );
+                })}
               </div>
 
               <div className="flex items-start gap-2 rounded-lg bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">

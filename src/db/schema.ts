@@ -563,3 +563,134 @@ export const integrationConnections = pgTable(
     index('integration_connections_expires_idx').on(t.status, t.expiresAt),
   ],
 );
+
+/* -------------------------------------------------------------------------- */
+/* 6. Multi-Workspace (CPF / CNPJ) & Conexões Bancárias (Open Finance / OFX)  */
+/*    Tabelas aditivas e opcionais — zero impacto nas contas pessoais atuais. */
+/* -------------------------------------------------------------------------- */
+
+export const workspaceTypeEnum = pgEnum('workspace_type', ['personal', 'business']);
+export const workspaceRoleEnum = pgEnum('workspace_role', ['owner', 'admin', 'member']);
+export const bankConnectionStatusEnum = pgEnum('bank_connection_status', [
+  'pending',
+  'connected',
+  'syncing',
+  'error',
+  'revoked',
+]);
+export const bankSyncSourceEnum = pgEnum('bank_sync_source', [
+  'open_finance',
+  'ofx_import',
+  'manual',
+]);
+
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ownerUserId: uuid('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 120 }).notNull(),
+    slug: varchar('slug', { length: 80 }).notNull(),
+    type: workspaceTypeEnum('type').notNull().default('personal'),
+    /** CPF ou CNPJ normalizado (apenas dígitos, opcional). */
+    taxDocument: varchar('tax_document', { length: 20 }),
+    currency: varchar('currency', { length: 3 }).notNull().default('BRL'),
+    seatLimit: integer('seat_limit').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('workspaces_slug_uidx').on(t.slug),
+    index('workspaces_owner_idx').on(t.ownerUserId),
+    check('workspaces_seat_limit_positive', sql`${t.seatLimit} >= 1`),
+  ],
+);
+
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: workspaceRoleEnum('role').notNull().default('member'),
+    invitedEmail: varchar('invited_email', { length: 255 }),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('workspace_members_ws_user_uidx').on(t.workspaceId, t.userId),
+    index('workspace_members_user_idx').on(t.userId),
+  ],
+);
+
+export const workspaceInviteStatusEnum = pgEnum('workspace_invite_status', [
+  'pending',
+  'accepted',
+  'revoked',
+]);
+
+export const workspaceInvites = pgTable(
+  'workspace_invites',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: varchar('email', { length: 255 }).notNull(),
+    role: workspaceRoleEnum('role').notNull().default('member'),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+    status: workspaceInviteStatusEnum('status').notNull().default('pending'),
+    invitedByUserId: uuid('invited_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('workspace_invites_token_hash_uidx').on(t.tokenHash),
+    index('workspace_invites_ws_email_idx').on(t.workspaceId, t.email),
+  ],
+);
+
+export const bankConnections = pgTable(
+  'bank_connections',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Opcional: vincula a conta bancária a um workspace Pessoal (CPF) ou Empresa (CNPJ). */
+    workspaceId: uuid('workspace_id').references(() => workspaces.id, {
+      onDelete: 'set null',
+    }),
+    /** Código interno/ISPB da instituição (ex.: `nubank`, `sicoob`, `itau`). */
+    institutionCode: varchar('institution_code', { length: 32 }).notNull(),
+    institutionName: varchar('institution_name', { length: 120 }).notNull(),
+    syncSource: bankSyncSourceEnum('sync_source').notNull().default('open_finance'),
+    status: bankConnectionStatusEnum('status').notNull().default('pending'),
+    consentId: varchar('consent_id', { length: 160 }),
+    accountMask: varchar('account_mask', { length: 32 }),
+    /** Tokens Open Finance cifrados em repouso (AES-256-GCM). */
+    accessTokenEnc: text('access_token_enc'),
+    refreshTokenEnc: text('refresh_token_enc'),
+    encryptionIv: varchar('encryption_iv', { length: 32 }),
+    encryptionAuthTag: varchar('encryption_auth_tag', { length: 32 }),
+    encryptionKeyVersion: smallint('encryption_key_version').notNull().default(1),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    consentExpiresAt: timestamp('consent_expires_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('bank_connections_user_idx').on(t.userId),
+    index('bank_connections_workspace_idx').on(t.workspaceId),
+    index('bank_connections_status_idx').on(t.status, t.consentExpiresAt),
+  ],
+);

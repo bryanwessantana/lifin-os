@@ -1,16 +1,20 @@
 import {
   CalendarCheck,
+  CalendarClock,
   Database,
   Gem,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   Palette,
+  PiggyBank,
   PlugZap,
   Settings,
   SlidersHorizontal,
   Sparkles,
   Target,
   UserRound,
+  Users,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -24,14 +28,73 @@ export interface NavItem {
   icon: LucideIcon;
   /** Feature exigida pelo plano (ver `src/lib/plans.ts`). */
   feature?: FeatureId;
+  /** Agrupamento visual na sidebar. */
+  group?: 'finance' | 'routine' | 'assistant' | 'footer';
 }
 
 export const MAIN_NAV: NavItem[] = [
-  { href: '/home', label: 'Visão Geral', i18nKey: 'nav.overview', icon: LayoutDashboard },
-  { href: '/finances', label: 'Financeiro', i18nKey: 'nav.finance', icon: Wallet, feature: 'finance' },
-  { href: '/routine', label: 'Rotina', i18nKey: 'nav.routine', icon: CalendarCheck, feature: 'routine' },
-  { href: '/performance', label: 'Performance', i18nKey: 'nav.performance', icon: Target, feature: 'performance' },
-  { href: '/settings', label: 'Configurações', i18nKey: 'nav.settings', icon: Settings },
+  {
+    href: '/home',
+    label: 'Visão Geral',
+    i18nKey: 'nav.overview',
+    icon: LayoutDashboard,
+    group: 'finance',
+  },
+  {
+    href: '/finances',
+    label: 'Financeiro',
+    i18nKey: 'nav.finance',
+    icon: Wallet,
+    feature: 'finance',
+    group: 'finance',
+  },
+  {
+    href: '/goals',
+    label: 'Reservas & Metas',
+    i18nKey: 'nav.goals',
+    icon: PiggyBank,
+    feature: 'goals',
+    group: 'finance',
+  },
+  {
+    href: '/routine',
+    label: 'Rotina',
+    i18nKey: 'nav.routine',
+    icon: CalendarCheck,
+    feature: 'routine',
+    group: 'routine',
+  },
+  {
+    href: '/routine/schedule',
+    label: 'Grade Horária',
+    i18nKey: 'nav.schedule',
+    icon: CalendarClock,
+    feature: 'routine',
+    group: 'routine',
+  },
+  {
+    href: '/performance',
+    label: 'Performance',
+    i18nKey: 'nav.performance',
+    icon: Target,
+    feature: 'performance',
+    group: 'routine',
+  },
+  {
+    href: '/assistant',
+    label: 'Assistente IA',
+    i18nKey: 'nav.assistant',
+    icon: Sparkles,
+    feature: 'aiAssistant',
+    group: 'assistant',
+  },
+  {
+    href: '/settings',
+    label: 'Configurações',
+    i18nKey: 'nav.settings',
+    icon: Settings,
+    group: 'footer',
+  },
 ];
 
 export const SETTINGS_NAV: NavItem[] = [
@@ -39,7 +102,9 @@ export const SETTINGS_NAV: NavItem[] = [
   { href: '/settings/appearance', label: 'Aparência', i18nKey: 'settings.tab.appearance', icon: Palette },
   { href: '/settings/rules', label: 'Regras & Metas', i18nKey: 'settings.tab.rules', icon: SlidersHorizontal },
   { href: '/settings/data', label: 'Dados & Backup', i18nKey: 'settings.tab.data', icon: Database },
+  { href: '/settings/banks', label: 'Contas Bancárias', i18nKey: 'settings.tab.banks', icon: Landmark },
   { href: '/settings/plan', label: 'Plano & Recursos', i18nKey: 'settings.tab.plan', icon: Gem },
+  { href: '/settings/team', label: 'Equipe & Assentos', i18nKey: 'settings.tab.team', icon: Users },
   { href: '/settings/ai', label: 'IA & Automações', i18nKey: 'settings.tab.ai', icon: Sparkles },
   { href: '/settings/integrations', label: 'Integrações', i18nKey: 'settings.tab.integrations', icon: PlugZap },
 ];
@@ -47,24 +112,31 @@ export const SETTINGS_NAV: NavItem[] = [
 const ROUTE_META: Record<string, { title: string; section?: string; icon: LucideIcon }> = {
   '/home': { title: 'Visão Geral', icon: LayoutDashboard },
   '/finances': { title: 'Financeiro', icon: Wallet },
-  '/routine': { title: 'Rotina Semanal', icon: CalendarCheck },
-  '/goals': { title: 'Metas', icon: Target },
+  '/goals': { title: 'Reservas & Metas', icon: PiggyBank },
+  '/routine': { title: 'Foco Semanal', section: 'Rotina', icon: CalendarCheck },
+  '/routine/schedule': { title: 'Grade Horária', section: 'Rotina', icon: CalendarClock },
+  '/routine/plans': { title: 'Treinos & Estudos', section: 'Rotina', icon: CalendarCheck },
   '/performance': { title: 'Performance', icon: Target },
   '/assistant': { title: 'Assistente IA', icon: Sparkles },
   '/settings': { title: 'Conta & Perfil', section: 'Configurações', icon: UserRound },
   '/settings/appearance': { title: 'Aparência', section: 'Configurações', icon: Palette },
   '/settings/rules': { title: 'Regras & Metas', section: 'Configurações', icon: SlidersHorizontal },
   '/settings/data': { title: 'Dados & Backup', section: 'Configurações', icon: Database },
+  '/settings/banks': { title: 'Contas Bancárias', section: 'Configurações', icon: Landmark },
   '/settings/plan': { title: 'Plano & Recursos', section: 'Configurações', icon: Gem },
+  '/settings/team': { title: 'Equipe & Assentos', section: 'Configurações', icon: Users },
   '/settings/ai': { title: 'IA & Automações', section: 'Configurações', icon: Sparkles },
   '/settings/integrations': { title: 'Integrações', section: 'Configurações', icon: PlugZap },
   '/login': { title: 'Acesso & Sessão', icon: KeyRound },
 };
 
 export function getRouteMeta(pathname: string) {
-  return ROUTE_META[pathname] ?? { title: 'Life & Finance OS', icon: LayoutDashboard };
+  return ROUTE_META[pathname] ?? { title: 'LiFin OS', icon: LayoutDashboard };
 }
 
 export function isActivePath(pathname: string, href: string): boolean {
-  return href === '/home' ? pathname === '/home' : pathname === href || pathname.startsWith(`${href}/`);
+  if (href === '/home') return pathname === '/home';
+  if (href === '/routine') return pathname === '/routine' || pathname === '/routine/plans';
+  if (href === '/routine/schedule') return pathname === '/routine/schedule';
+  return pathname === href || pathname.startsWith(`${href}/`);
 }

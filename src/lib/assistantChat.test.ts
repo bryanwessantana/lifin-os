@@ -424,4 +424,59 @@ describe('Assistente IA em Tela Cheia (assistantChat.ts)', () => {
     const tooBig = validateChatImageAttachment(oversized, 'image/jpeg');
     assert.equal(tooBig.ok, false);
   });
+
+  it('suporta delete_transaction com sanitização, prévia local (item único e limpeza) e pós-ação', () => {
+    const { finance, routine } = makeFixture();
+    const ctx = buildCompactChatContext({
+      finance,
+      routine,
+      performancePrefs: DEFAULT_PERFORMANCE_PREFS,
+      selectedMonthKey: '2026-12',
+      todayIso: '2026-12-27',
+    });
+
+    const parsed = parseAssistantChatResponse({
+      reply: 'Preparei a exclusão da despesa de Internet.',
+      insights: [],
+      actions: [
+        {
+          action: {
+            type: 'delete_transaction',
+            kind: 'EXPENSE',
+            transactionId: 'exp-2',
+            description: 'Internet',
+            amount: 150,
+            date: '2026-12-28',
+            category: 'Assinaturas',
+          },
+        },
+        {
+          // ID inválido deve ser rejeitado
+          action: {
+            type: 'delete_transaction',
+            kind: 'EXPENSE',
+            transactionId: '<bad id>',
+          },
+        },
+      ],
+    });
+
+    assert.equal(parsed.actions.length, 1);
+    assert.equal(parsed.rejectedActions, 1);
+    assert.equal(parsed.actions[0].action.type, 'delete_transaction');
+
+    const singleFallback = buildLocalChatFallback('apague a despesa Internet', ctx);
+    assert.equal(singleFallback.actions.length, 1);
+    assert.equal(singleFallback.actions[0].action.type, 'delete_transaction');
+    if (singleFallback.actions[0].action.type === 'delete_transaction') {
+      assert.equal(singleFallback.actions[0].action.transactionId, 'exp-2');
+    }
+
+    const bulkFallback = buildLocalChatFallback('limpe todos os lançamentos do mês', ctx);
+    assert.equal(bulkFallback.actions.length, 3);
+    assert.ok(bulkFallback.actions.every((a) => a.action.type === 'delete_transaction'));
+
+    const post = buildPostActionMetadata(parsed.actions.map((a) => a.action));
+    assert.deepEqual(post.links, [{ href: '/finances', label: 'Ver em Financeiro' }]);
+  });
 });

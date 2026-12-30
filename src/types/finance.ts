@@ -34,7 +34,8 @@ export type IncomeCategory =
   | 'Freelance'
   | 'Reembolso'
   | 'Rendimentos'
-  | 'Outros';
+  | 'Outros'
+  | (string & {});
 
 export type ExpenseCategory =
   | 'Dízimo e Ofertas'
@@ -49,7 +50,8 @@ export type ExpenseCategory =
   | 'Lazer'
   | 'Reserva / Metas'
   | 'Imprevistos'
-  | 'Outros';
+  | 'Outros'
+  | (string & {});
 
 export interface IncomeItem {
   id: string;
@@ -103,11 +105,13 @@ export type GoalMovementType = 'APORTE' | 'RESGATE' | 'PAGAMENTO';
 
 export type GoalCategory =
   | 'Segurança'
-  | 'Missão / Propósito'
-  | 'Mobilidade'
   | 'Educação'
   | 'Patrimônio'
-  | 'Lazer';
+  | 'Viagem'
+  | 'Mobilidade'
+  | 'Lazer'
+  | 'Missão / Propósito'
+  | (string & {});
 
 export type GoalPriority = 'ALTA' | 'MEDIA' | 'BAIXA';
 

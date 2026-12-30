@@ -1,20 +1,23 @@
 'use client';
 
-import { Mic, Square, X, Zap } from 'lucide-react';
+import { Loader2, Mic, Square, X, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { UpgradeNotice } from '@/components/plans/FeatureGate';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import { getCurrentMonthKey, getTodayInTimezone } from '@/lib/dateUtils';
+import {
+  SUGGESTED_COST_CENTERS,
+  encodeCostCenterNote,
+} from '@/lib/costCenters';
 import { formatBRL } from '@/lib/format';
+import { createLocalId } from '@/lib/ids';
+import { encodeCustomPaymentNote } from '@/lib/paymentMethods';
 import type { FeatureId } from '@/lib/plans';
 import { parseQuickAddInput, type QuickAddSuggestion } from '@/lib/quickAddParser';
-import {
-  getSpeechRecognitionCtor,
-  type SpeechRecognitionLike,
-} from '@/lib/speechRecognition';
 import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
+import { useAudioRecorder } from '@/lib/useAudioRecorder';
 import type { AppLanguage } from '@/types/settings';
 
 const EXAMPLES_BY_LANG: Record<
@@ -53,17 +56,21 @@ export function SmartQuickAddModal() {
 
 function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const speechBaseRef = useRef('');
 
   const [text, setText] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [costCenter, setCostCenter] = useState('');
+  const [customCategoryOverride, setCustomCategoryOverride] = useState('');
+  const [saveCustomCategory, setSaveCustomCategory] = useState(false);
+  const [customPaymentOverride, setCustomPaymentOverride] = useState('');
+  const [saveCustomPayment, setSaveCustomPayment] = useState(false);
 
   const {
     setQuickAddOpen,
     financeData,
     routineData,
+    performancePrefs,
+    updatePerformancePrefs,
+    activeWorkspace,
     selectedMonthKey,
     accountProfile,
     addTransaction,
@@ -75,6 +82,18 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
 
   const lang: AppLanguage = accountProfile.language === 'en' ? 'en' : 'pt-BR';
   const isEn = lang === 'en';
+  const isBusinessWorkspace = activeWorkspace.type === 'business';
+
+  const audioRecorder = useAudioRecorder({
+    language: lang,
+    onTranscript: (spoken) => {
+      setText((prev) => {
+        const base = prev.trim();
+        return base ? `${base} ${spoken}` : spoken;
+      });
+      inputRef.current?.focus();
+    },
+  });
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -83,11 +102,6 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
     return () => {
       window.clearTimeout(t);
       document.body.style.overflow = prevOverflow;
-      try {
-        recognitionRef.current?.abort?.();
-      } catch {
-        // ignore
-      }
     };
   }, []);
 
@@ -95,6 +109,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
     text,
     financeData.goals,
     routineData.dailyTasks,
+    performancePrefs.customPaymentMethods,
   );
   // Sugestões de features fora do plano viram aviso de upgrade, nunca são aplicadas
   const lockedFeature =
@@ -104,92 +119,12 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
   const suggestion = lockedFeature ? null : parsed;
   const examples = EXAMPLES_BY_LANG[lang].filter((ex) => entitlements.can(ex.feature));
 
-  const toggleVoiceInput = () => {
-    setVoiceNotice(null);
-
-    if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setIsListening(false);
-      return;
-    }
-
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setVoiceNotice(
-        isEn
-          ? 'Voice dictation is not supported in this browser.'
-          : 'Ditado por voz não suportado neste navegador.',
-      );
-      return;
-    }
-
-    try {
-      const recognition = new Ctor();
-      recognition.lang = isEn ? 'en-US' : 'pt-BR';
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      speechBaseRef.current = text.trim();
-
-      recognition.onresult = (event) => {
-        const parts: string[] = [];
-        for (let i = 0; i < event.results.length; i++) {
-          const transcript = event.results[i]?.[0]?.transcript;
-          if (transcript) parts.push(transcript);
-        }
-        const spoken = parts.join(' ').trim();
-        const prefix = speechBaseRef.current;
-        setText(prefix ? `${prefix} ${spoken}` : spoken);
-      };
-
-      recognition.onerror = (event) => {
-        setIsListening(false);
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setVoiceNotice(
-            isEn
-              ? 'Microphone permission denied. Allow access in your browser.'
-              : 'Permissão de microfone negada. Libere o acesso no navegador.',
-          );
-        } else if (event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
-          setVoiceNotice(
-            isEn
-              ? 'Could not transcribe audio right now.'
-              : 'Não foi possível transcrever o áudio agora.',
-          );
-        }
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
-
-      recognitionRef.current = recognition;
-      setIsListening(true);
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      setVoiceNotice(
-        isEn
-          ? 'Could not start microphone on this device.'
-          : 'Não foi possível iniciar o microfone neste dispositivo.',
-      );
-    }
-  };
-
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!suggestion) return;
 
-    if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setIsListening(false);
+    if (audioRecorder.isRecording) {
+      audioRecorder.cancelRecording();
     }
 
     const currentMonth = getCurrentMonthKey(accountProfile.timezone);
@@ -198,29 +133,77 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
         ? getTodayInTimezone(accountProfile.timezone)
         : `${selectedMonthKey}-01`;
 
-    if (suggestion.kind === 'EXPENSE') {
+    const buildTxNotes = (customPm?: string) => {
+      const pmNote = encodeCustomPaymentNote(customPm);
+      return isBusinessWorkspace ? encodeCostCenterNote(costCenter, pmNote) : pmNote;
+    };
+
+    if (suggestion.kind === 'EXPENSE' || suggestion.kind === 'INCOME') {
+      const txKind = suggestion.kind;
+      const customCats = performancePrefs.customCategories ?? [];
+      const customPms = performancePrefs.customPaymentMethods ?? [];
+
+      const resolvedCategory =
+        suggestion.category === 'Outros' && customCategoryOverride.trim()
+          ? customCategoryOverride.trim()
+          : suggestion.category;
+
+      if (
+        suggestion.category === 'Outros' &&
+        customCategoryOverride.trim() &&
+        saveCustomCategory &&
+        !customCats.some(
+          (c) =>
+            c.kind === txKind &&
+            c.name.toLowerCase() === resolvedCategory.toLowerCase(),
+        )
+      ) {
+        updatePerformancePrefs({
+          customCategories: [
+            ...customCats,
+            {
+              id: createLocalId('cat'),
+              name: resolvedCategory,
+              kind: txKind,
+              color: txKind === 'INCOME' ? '#10b981' : '#0891b2',
+            },
+          ],
+        });
+      }
+
+      const resolvedCustomPm =
+        customPaymentOverride.trim() || suggestion.customPaymentMethodName;
+
+      if (
+        customPaymentOverride.trim() &&
+        saveCustomPayment &&
+        !customPms.some(
+          (m) => m.name.toLowerCase() === customPaymentOverride.trim().toLowerCase(),
+        )
+      ) {
+        updatePerformancePrefs({
+          customPaymentMethods: [
+            ...customPms,
+            {
+              id: createLocalId('pm'),
+              name: customPaymentOverride.trim(),
+              category: suggestion.paymentMethod,
+            },
+          ],
+        });
+      }
+
       addTransaction({
-        kind: 'EXPENSE',
+        kind: txKind,
         description: suggestion.description,
-        category: suggestion.category,
+        category: resolvedCategory,
         amount: suggestion.amount,
         paymentMethod: suggestion.paymentMethod,
         date: txDate,
         status: suggestion.status,
         isPlanned: suggestion.isPlanned,
         isFixed: false,
-      });
-    } else if (suggestion.kind === 'INCOME') {
-      addTransaction({
-        kind: 'INCOME',
-        description: suggestion.description,
-        category: suggestion.category,
-        amount: suggestion.amount,
-        paymentMethod: suggestion.paymentMethod,
-        date: txDate,
-        status: suggestion.status,
-        isPlanned: suggestion.isPlanned,
-        isFixed: false,
+        notes: buildTxNotes(resolvedCustomPm),
       });
     } else if (suggestion.kind === 'GOAL_MOVEMENT') {
       addGoalMovement({
@@ -330,33 +313,36 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
 
             <button
               type="button"
-              onClick={toggleVoiceInput}
+              disabled={audioRecorder.isTranscribing}
+              onClick={audioRecorder.toggleRecording}
               aria-label={
-                isListening
+                audioRecorder.isRecording
                   ? isEn
-                    ? 'Stop voice input'
-                    : 'Parar gravação de voz'
+                    ? 'Stop and transcribe voice'
+                    : 'Parar e transcrever voz'
                   : isEn
-                    ? 'Voice input'
-                    : 'Ditar por microfone'
+                    ? 'Record voice'
+                    : 'Gravar fala por microfone'
               }
               title={
-                isListening
+                audioRecorder.isRecording
                   ? isEn
-                    ? 'Stop recording'
-                    : 'Parar gravação'
+                    ? 'Stop and transcribe'
+                    : 'Parar e transcrever'
                   : isEn
                     ? 'Speak to fill'
                     : 'Falar para preencher'
               }
               className={cn(
-                'flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors',
-                isListening
+                'flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors disabled:opacity-45',
+                audioRecorder.isRecording
                   ? 'bg-rose-500/15 text-rose-600 animate-pulse dark:text-rose-400'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]',
               )}
             >
-              {isListening ? (
+              {audioRecorder.isTranscribing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : audioRecorder.isRecording ? (
                 <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               ) : (
                 <Mic className="h-4 w-4" aria-hidden="true" />
@@ -364,25 +350,56 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
             </button>
           </div>
 
-          {isListening && (
+          {audioRecorder.isRecording && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 animate-fade-in"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 animate-fade-in"
             >
-              <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
-              <span>{isEn ? 'Listening…' : 'Ouvindo…'}</span>
+              <span className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+                <span>{isEn ? 'Recording' : 'Gravando'}</span>
+                <span className="font-mono tabular-nums">{audioRecorder.formattedDuration}</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={audioRecorder.stopAndTranscribe}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-rose-700"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                  {isEn ? 'Stop & transcribe' : 'Parar e transcrever'}
+                </button>
+                <button
+                  type="button"
+                  onClick={audioRecorder.cancelRecording}
+                  aria-label={isEn ? 'Cancel recording' : 'Cancelar gravação'}
+                  className="rounded p-1 hover:bg-rose-500/15"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
             </div>
           )}
 
-          {voiceNotice && (
+          {audioRecorder.isTranscribing && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-800 dark:text-cyan-200 animate-fade-in"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <span>{isEn ? 'Transcribing audio…' : 'Transcrevendo áudio…'}</span>
+            </div>
+          )}
+
+          {audioRecorder.error && (
             <div
               role="status"
               className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200 animate-fade-in"
             >
-              <span>{voiceNotice}</span>
+              <span>{audioRecorder.error}</span>
               <button
                 type="button"
-                onClick={() => setVoiceNotice(null)}
+                onClick={audioRecorder.clearError}
                 aria-label={isEn ? 'Dismiss notice' : 'Fechar aviso'}
                 className="shrink-0 rounded p-0.5 hover:bg-amber-500/15"
               >
@@ -408,6 +425,36 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
           ))}
         </div>
 
+        {isBusinessWorkspace && (
+          <div className="space-y-1">
+            <label
+              htmlFor="quick-add-cc"
+              className="block text-[11px] font-medium text-[var(--text-secondary)]"
+            >
+              {isEn ? 'Project / Cost Center (optional)' : 'Projeto / Centro de Custo (opcional)'}
+            </label>
+            <input
+              id="quick-add-cc"
+              type="text"
+              list="quickadd-cost-centers"
+              maxLength={60}
+              value={costCenter}
+              onChange={(e) => setCostCenter(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'e.g. Operations, Marketing, Client Project…'
+                  : 'Ex.: Operacional, Marketing, Projeto Cliente…'
+              }
+              className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+            />
+            <datalist id="quickadd-cost-centers">
+              {SUGGESTED_COST_CENTERS.map((cc) => (
+                <option key={cc} value={cc} />
+              ))}
+            </datalist>
+          </div>
+        )}
+
         {lockedFeature && <UpgradeNotice feature={lockedFeature} compact />}
 
         {suggestion && (
@@ -421,8 +468,10 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                 <strong className="text-rose-600 dark:text-rose-400">Saída</strong> ·{' '}
                 {suggestion.description} ·{' '}
                 <strong className="font-mono">{formatBRL(suggestion.amount)}</strong>{' '}
-                · {suggestion.category} · {suggestion.paymentMethod} ·{' '}
+                · {suggestion.category} ·{' '}
+                {suggestion.customPaymentMethodName ?? suggestion.paymentMethod} ·{' '}
                 {suggestion.status === 'PENDENTE' ? 'Pendente' : 'Pago'}
+                {isBusinessWorkspace && costCenter.trim() ? ` · ${costCenter.trim()}` : ''}
               </p>
             )}
 
@@ -431,9 +480,71 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                 <strong className="text-emerald-600 dark:text-emerald-400">Entrada</strong> ·{' '}
                 {suggestion.description} ·{' '}
                 <strong className="font-mono">{formatBRL(suggestion.amount)}</strong>{' '}
-                · {suggestion.category} · {suggestion.paymentMethod} ·{' '}
+                · {suggestion.category} ·{' '}
+                {suggestion.customPaymentMethodName ?? suggestion.paymentMethod} ·{' '}
                 {suggestion.status === 'PENDENTE' ? 'Pendente' : 'Pago'}
+                {isBusinessWorkspace && costCenter.trim() ? ` · ${costCenter.trim()}` : ''}
               </p>
+            )}
+
+            {(suggestion.kind === 'EXPENSE' || suggestion.kind === 'INCOME') && (
+              <div className="mt-2.5 space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+                {suggestion.category === 'Outros' && (
+                  <div className="space-y-1">
+                    <input
+                      type="text"
+                      maxLength={48}
+                      value={customCategoryOverride}
+                      onChange={(e) => setCustomCategoryOverride(e.target.value)}
+                      placeholder={
+                        isEn
+                          ? 'Specify category (Other)…'
+                          : 'Especificar categoria ("Outros")… Ex.: Pet, Presentes'
+                      }
+                      aria-label={isEn ? 'Specify other category' : 'Especificar outra categoria'}
+                      className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+                    />
+                    {customCategoryOverride.trim() && (
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <input
+                          type="checkbox"
+                          checked={saveCustomCategory}
+                          onChange={(e) => setSaveCustomCategory(e.target.checked)}
+                          className="h-3 w-3 rounded border-[var(--border-strong)] accent-cyan-600"
+                        />
+                        {isEn ? 'Save as custom category' : 'Salvar como categoria personalizada'}
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={customPaymentOverride}
+                    onChange={(e) => setCustomPaymentOverride(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'Custom payment method (optional)…'
+                        : 'Outra forma de pagamento (opcional)… Ex.: Cartão Inter'
+                    }
+                    aria-label={isEn ? 'Custom payment method' : 'Outra forma de pagamento'}
+                    className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+                  />
+                  {customPaymentOverride.trim() && (
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={saveCustomPayment}
+                        onChange={(e) => setSaveCustomPayment(e.target.checked)}
+                        className="h-3 w-3 rounded border-[var(--border-strong)] accent-cyan-600"
+                      />
+                      {isEn ? 'Save in preferences' : 'Salvar nas preferências'}
+                    </label>
+                  )}
+                </div>
+              </div>
             )}
 
             {suggestion.kind === 'GOAL_MOVEMENT' && (
@@ -443,7 +554,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                 </strong>{' '}
                 em <strong>{suggestion.goalName}</strong> ·{' '}
                 <strong className="font-mono">{formatBRL(suggestion.amount)}</strong>{' '}
-                · {suggestion.paymentMethod}
+                · {suggestion.customPaymentMethodName ?? suggestion.paymentMethod}
               </p>
             )}
 

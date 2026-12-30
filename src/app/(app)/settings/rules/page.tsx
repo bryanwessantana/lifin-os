@@ -1,6 +1,7 @@
 'use client';
 
 import { Activity, RotateCcw, SlidersHorizontal, Wallet } from 'lucide-react';
+import { PaymentMethodsAndTemplates } from '@/components/settings/PaymentMethodsAndTemplates';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
@@ -439,6 +440,8 @@ export default function ConfiguracoesRegrasPage() {
           </div>
         </CardContent>
       </Card>
+
+      <PaymentMethodsAndTemplates />
     </div>
   );
 }

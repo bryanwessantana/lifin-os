@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { PublicFooter } from '@/components/marketing/PublicFooter';
 import { PublicNavbar } from '@/components/marketing/PublicNavbar';
 import { PlansShowcase } from '@/components/plans/PlansShowcase';
 
@@ -10,11 +11,12 @@ export const metadata: Metadata = {
 
 export default function PlanosPage() {
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[var(--bg-app)]">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-[var(--bg-app)] font-sans text-[var(--text-primary)]">
       <PublicNavbar />
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
         <PlansShowcase />
       </main>
+      <PublicFooter />
     </div>
   );
 }

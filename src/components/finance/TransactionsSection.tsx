@@ -10,12 +10,16 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { ImportDataModal } from './ImportDataModal';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
+import { DatePicker } from '@/components/ui/DatePicker';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Switch } from '@/components/ui/Switch';
@@ -31,8 +35,19 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/Tabs';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import { getCurrentMonthKey, getTodayInTimezone } from '@/lib/dateUtils';
+import {
+  SUGGESTED_COST_CENTERS,
+  encodeCostCenterNote,
+  extractCostCenter,
+} from '@/lib/costCenters';
 import { calculateDueAlerts, formatDueBadgeText } from '@/lib/dueAlerts';
 import { formatBRL, formatDateBR } from '@/lib/format';
+import {
+  buildPaymentMethodOptions,
+  encodeCustomPaymentNote,
+  formatPaymentMethodDisplay,
+  resolvePaymentMethodSelection,
+} from '@/lib/paymentMethods';
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -42,16 +57,6 @@ import type {
   PaymentMethod,
   TransactionStatus,
 } from '@/types/finance';
-
-const PAYMENT_METHODS: PaymentMethod[] = [
-  'Pix',
-  'Débito',
-  'Crédito',
-  'Boleto',
-  'VR',
-  'VT',
-  'Cofrinho',
-];
 
 const INCOME_CATEGORIES: IncomeCategory[] = [
   'Salário',
@@ -79,6 +84,17 @@ const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Outros',
 ];
 
+const OTHER_PAYMENT_SENTINEL = '__OTHER__';
+const BASE_PAYMENT_METHODS: PaymentMethod[] = [
+  'Pix',
+  'Débito',
+  'Crédito',
+  'Boleto',
+  'VR',
+  'VT',
+  'Cofrinho',
+];
+
 type TypeFilter = 'TODOS' | 'ENTRADAS' | 'SAIDAS' | 'FIXAS';
 type StatusFilter = 'TODOS' | TransactionStatus;
 type PlannedFilter = 'TODOS' | 'PLANEJADO' | 'NAO_PLANEJADO';
@@ -94,6 +110,7 @@ export interface NewTransactionPayload {
   isPlanned: boolean;
   isFixed: boolean;
   goalId?: string;
+  notes?: string;
 }
 
 interface TransactionsSectionProps {
@@ -113,6 +130,7 @@ interface TransactionsSectionProps {
       category?: IncomeCategory | ExpenseCategory;
       isFixed?: boolean;
       goalId?: string;
+      notes?: string;
     },
   ) => void;
   onDeleteTransaction: (kind: 'INCOME' | 'EXPENSE', id: string) => void;
@@ -131,6 +149,7 @@ interface UnifiedRow {
   isFixed: boolean;
   goalId?: string;
   notes?: string;
+  costCenter?: string | null;
 }
 
 export function TransactionsSection({
@@ -142,7 +161,16 @@ export function TransactionsSection({
   onUpdateTransaction,
   onDeleteTransaction,
 }: TransactionsSectionProps) {
-  const { density, accountProfile, financeData, performancePrefs, isHydrated } = useLifeOs();
+  const {
+    density,
+    accountProfile,
+    financeData,
+    performancePrefs,
+    updatePerformancePrefs,
+    activeWorkspace,
+    isHydrated,
+  } = useLifeOs();
+  const isBusinessWorkspace = activeWorkspace.type === 'business';
   const alertWindowDays = performancePrefs.dueAlertDays ?? 3;
   const rowPad = density === 'compact' ? 'py-2' : 'py-3.5';
   const defaultDateForMonth = () =>
@@ -153,19 +181,27 @@ export function TransactionsSection({
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('TODOS');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODOS');
   const [plannedFilter, setPlannedFilter] = useState<PlannedFilter>('TODOS');
+  const [costCenterFilter, setCostCenterFilter] = useState<string>('TODOS');
   const [search, setSearch] = useState('');
 
   // Form de novo lançamento (data determinística no SSR)
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [kind, setKind] = useState<'INCOME' | 'EXPENSE'>('EXPENSE');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<IncomeCategory | ExpenseCategory>('Alimentação');
+  const [customCategoryName, setCustomCategoryName] = useState('');
+  const [saveCustomCategoryPref, setSaveCustomCategoryPref] = useState(false);
   const [amountInput, setAmountInput] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
+  const [paymentMethodValue, setPaymentMethodValue] = useState<string>('std:Pix');
+  const [customPaymentName, setCustomPaymentName] = useState('');
+  const [customPaymentBase, setCustomPaymentBase] = useState<PaymentMethod>('Débito');
+  const [saveCustomPaymentPref, setSaveCustomPaymentPref] = useState(false);
   const [date, setDate] = useState(`${monthKey}-01`);
   const [status, setStatus] = useState<TransactionStatus>('PAGO');
   const [isPlanned, setIsPlanned] = useState(true);
   const [isFixed, setIsFixed] = useState(false);
+  const [costCenter, setCostCenter] = useState('');
 
   // Edição inline
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -174,7 +210,9 @@ export function TransactionsSection({
   const [editPlanned, setEditPlanned] = useState(true);
   const [editDescription, setEditDescription] = useState('');
   const [editCategory, setEditCategory] = useState<string>('');
+  const [editCustomCategory, setEditCustomCategory] = useState('');
   const [editIsFixed, setEditIsFixed] = useState(false);
+  const [editCostCenter, setEditCostCenter] = useState('');
   const [goalId, setGoalId] = useState<string>('');
   const [editGoalId, setEditGoalId] = useState<string>('');
   const [showAllRows, setShowAllRows] = useState(false);
@@ -182,6 +220,8 @@ export function TransactionsSection({
   const handleKindChange = (nextKind: 'INCOME' | 'EXPENSE') => {
     setKind(nextKind);
     setCategory(nextKind === 'INCOME' ? 'Salário' : 'Alimentação');
+    setCustomCategoryName('');
+    setSaveCustomCategoryPref(false);
     if (nextKind === 'INCOME') {
       setIsFixed(false);
       setGoalId('');
@@ -195,25 +235,94 @@ export function TransactionsSection({
       return;
     }
 
+    const customMethods = performancePrefs.customPaymentMethods ?? [];
+    const customCategories = performancePrefs.customCategories ?? [];
+
+    let resolvedCategory: IncomeCategory | ExpenseCategory = category;
+    if (category === 'Outros' && customCategoryName.trim()) {
+      resolvedCategory = customCategoryName.trim();
+      if (
+        saveCustomCategoryPref &&
+        !customCategories.some(
+          (c) =>
+            c.kind === kind &&
+            c.name.toLowerCase() === resolvedCategory.toLowerCase(),
+        )
+      ) {
+        updatePerformancePrefs({
+          customCategories: [
+            ...customCategories,
+            {
+              id: `cat-${Date.now()}`,
+              name: resolvedCategory,
+              kind,
+              color: kind === 'INCOME' ? '#10b981' : '#0891b2',
+            },
+          ],
+        });
+      }
+    }
+
+    let finalPaymentMethod: PaymentMethod;
+    let finalCustomPmName: string | undefined;
+
+    if (paymentMethodValue === OTHER_PAYMENT_SENTINEL) {
+      finalPaymentMethod = customPaymentBase;
+      finalCustomPmName = customPaymentName.trim() || undefined;
+      if (
+        saveCustomPaymentPref &&
+        finalCustomPmName &&
+        !customMethods.some(
+          (m) => m.name.toLowerCase() === finalCustomPmName!.toLowerCase(),
+        )
+      ) {
+        updatePerformancePrefs({
+          customPaymentMethods: [
+            ...customMethods,
+            {
+              id: `pm-${Date.now()}`,
+              name: finalCustomPmName,
+              category: customPaymentBase,
+            },
+          ],
+        });
+      }
+    } else {
+      const resolvedPm = resolvePaymentMethodSelection(paymentMethodValue, customMethods);
+      finalPaymentMethod = resolvedPm.paymentMethod;
+      finalCustomPmName = resolvedPm.customName;
+    }
+
+    const pmNote = encodeCustomPaymentNote(finalCustomPmName);
+    const combinedNotes = isBusinessWorkspace
+      ? encodeCostCenterNote(costCenter, pmNote)
+      : pmNote;
+
     onAddTransaction({
       kind,
       description: description.trim(),
-      category,
+      category: resolvedCategory,
       amount: parsedAmount,
-      paymentMethod,
+      paymentMethod: finalPaymentMethod,
       date: date || `${monthKey}-15`,
       status,
       isPlanned,
       isFixed: kind === 'EXPENSE' ? isFixed : false,
       goalId:
-        kind === 'EXPENSE' && category === 'Reserva / Metas'
+        kind === 'EXPENSE' && resolvedCategory === 'Reserva / Metas'
           ? goalId || financeData.goals[0]?.id || ''
           : undefined,
+      notes: combinedNotes,
     });
 
     setDescription('');
     setAmountInput('');
+    setCustomCategoryName('');
+    setSaveCustomCategoryPref(false);
+    setCustomPaymentName('');
+    setSaveCustomPaymentPref(false);
     setGoalId('');
+    setCostCenter('');
     setIsFormOpen(false);
   };
 
@@ -221,28 +330,40 @@ export function TransactionsSection({
     setEditingKey(`${row.kind}:${row.id}`);
     setEditDescription(row.description);
     setEditCategory(row.category);
+    setEditCustomCategory('');
     setEditIsFixed(row.isFixed);
     setEditAmount(String(row.amount));
     setEditDate(row.date);
     setEditPlanned(row.isPlanned);
     setEditGoalId(row.goalId ?? '');
+    setEditCostCenter(row.costCenter ?? '');
   };
 
   const saveEdit = (row: UnifiedRow) => {
     const parsed = Number(editAmount.replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed < 0) return;
 
+    const updatedNotes = isBusinessWorkspace
+      ? (encodeCostCenterNote(editCostCenter, row.notes) ?? '')
+      : undefined;
+
+    const resolvedEditCat =
+      editCategory === 'Outros' && editCustomCategory.trim()
+        ? editCustomCategory.trim()
+        : editCategory;
+
     onUpdateTransaction(row.kind, row.id, {
       amount: parsed,
       date: editDate || row.date,
       isPlanned: editPlanned,
       description: editDescription.trim() || row.description,
-      category: editCategory as IncomeCategory | ExpenseCategory,
+      category: resolvedEditCat as IncomeCategory | ExpenseCategory,
       ...(row.kind === 'EXPENSE' ? { isFixed: editIsFixed } : {}),
       ...(row.kind === 'EXPENSE' &&
-      (editCategory === 'Reserva / Metas' || row.goalId)
+      (resolvedEditCat === 'Reserva / Metas' || row.goalId)
         ? { goalId: editGoalId }
         : {}),
+      ...(updatedNotes !== undefined ? { notes: updatedNotes } : {}),
     });
     setEditingKey(null);
   };
@@ -275,6 +396,7 @@ export function TransactionsSection({
       isPlanned: inc.isPlanned,
       isFixed: false,
       notes: inc.notes,
+      costCenter: extractCostCenter(inc.notes),
     })),
     ...expenses.map((exp) => ({
       id: exp.id,
@@ -289,8 +411,21 @@ export function TransactionsSection({
       isFixed: exp.isFixed,
       goalId: exp.goalId,
       notes: exp.notes,
+      costCenter: extractCostCenter(exp.notes),
     })),
   ].sort((a, b) => a.date.localeCompare(b.date));
+
+  const usedCostCenters = Array.from(
+    new Set(
+      unifiedRows
+        .map((r) => r.costCenter)
+        .filter((cc): cc is string => Boolean(cc)),
+    ),
+  ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+  const costCenterSuggestions = Array.from(
+    new Set([...SUGGESTED_COST_CENTERS, ...usedCostCenters]),
+  );
 
   const filteredRows = unifiedRows.filter((row) => {
     if (typeFilter === 'ENTRADAS' && row.kind !== 'INCOME') return false;
@@ -301,12 +436,21 @@ export function TransactionsSection({
     if (plannedFilter === 'PLANEJADO' && !row.isPlanned) return false;
     if (plannedFilter === 'NAO_PLANEJADO' && row.isPlanned) return false;
 
+    if (isBusinessWorkspace && costCenterFilter !== 'TODOS') {
+      if (costCenterFilter === '__NONE__') {
+        if (row.costCenter) return false;
+      } else if (row.costCenter !== costCenterFilter) {
+        return false;
+      }
+    }
+
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       const match =
         row.description.toLowerCase().includes(q) ||
         row.category.toLowerCase().includes(q) ||
-        row.paymentMethod.toLowerCase().includes(q);
+        row.paymentMethod.toLowerCase().includes(q) ||
+        (row.costCenter?.toLowerCase().includes(q) ?? false);
       if (!match) return false;
     }
 
@@ -323,24 +467,35 @@ export function TransactionsSection({
         title="Lançamentos, Contas Fixas e Gastos"
         description="Marque pagamentos como Pago ou Pendente, edite valores/datas ou adicione novos itens."
         actions={
-          <Button
-            variant={isFormOpen ? 'outline' : 'primary'}
-            size="sm"
-            className="w-full sm:w-auto"
-            onClick={() => {
-              setDate(defaultDateForMonth());
-              setIsFormOpen((prev) => !prev);
-            }}
-            icon={
-              isFormOpen ? (
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              )
-            }
-          >
-            {isFormOpen ? 'Fechar formulário' : 'Novo lançamento'}
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => setIsImportModalOpen(true)}
+              icon={<Upload className="h-3.5 w-3.5" aria-hidden="true" />}
+            >
+              Importar
+            </Button>
+            <Button
+              variant={isFormOpen ? 'outline' : 'primary'}
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => {
+                setDate(defaultDateForMonth());
+                setIsFormOpen((prev) => !prev);
+              }}
+              icon={
+                isFormOpen ? (
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                )
+              }
+            >
+              {isFormOpen ? 'Fechar formulário' : 'Novo lançamento'}
+            </Button>
+          </div>
         }
       />
 
@@ -403,7 +558,36 @@ export function TransactionsSection({
                       </option>
                     ),
                   )}
+                  {(performancePrefs.customCategories ?? [])
+                    .filter((c) => c.kind === kind)
+                    .map((cat) => (
+                      <option key={cat.id} value={cat.name}>
+                        {cat.name}
+                      </option>
+                    ))}
                 </Select>
+                {category === 'Outros' && (
+                  <div className="mt-2 space-y-1.5">
+                    <Input
+                      inputSize="sm"
+                      type="text"
+                      maxLength={48}
+                      value={customCategoryName}
+                      onChange={(e) => setCustomCategoryName(e.target.value)}
+                      placeholder="Qual categoria? Ex.: Pet, Presentes…"
+                      aria-label="Especificar outra categoria"
+                    />
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={saveCustomCategoryPref}
+                        onChange={(e) => setSaveCustomCategoryPref(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-cyan-600"
+                      />
+                      Salvar nas categorias personalizadas
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -434,18 +618,84 @@ export function TransactionsSection({
                 >
                   Forma de Pagamento
                 </label>
-                <Select
-                  id="tx-new-pm"
-                  selectSize="sm"
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                >
-                  {PAYMENT_METHODS.map((pm) => (
-                    <option key={pm} value={pm}>
-                      {pm}
-                    </option>
-                  ))}
-                </Select>
+                {(() => {
+                  const customMethods = performancePrefs.customPaymentMethods ?? [];
+                  const allOpts = buildPaymentMethodOptions(customMethods);
+                  const stdOpts = allOpts.filter((o) => o.value.startsWith('std:'));
+                  const customOpts = allOpts.filter((o) => o.value.startsWith('custom:'));
+                  return (
+                    <>
+                      <Select
+                        id="tx-new-pm"
+                        selectSize="sm"
+                        value={paymentMethodValue}
+                        onChange={(e) => setPaymentMethodValue(e.target.value)}
+                      >
+                        {customOpts.length > 0 ? (
+                          <>
+                            <optgroup label="Padrão">
+                              {stdOpts.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Personalizadas">
+                              {customOpts.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          stdOpts.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))
+                        )}
+                        <option value={OTHER_PAYMENT_SENTINEL}>Outros…</option>
+                      </Select>
+                      {paymentMethodValue === OTHER_PAYMENT_SENTINEL && (
+                        <div className="mt-2 space-y-1.5">
+                          <Input
+                            inputSize="sm"
+                            type="text"
+                            maxLength={48}
+                            value={customPaymentName}
+                            onChange={(e) => setCustomPaymentName(e.target.value)}
+                            placeholder="Qual forma? Ex.: Cartão Inter, Vale…"
+                            aria-label="Especificar outra forma de pagamento"
+                          />
+                          <Select
+                            selectSize="sm"
+                            value={customPaymentBase}
+                            onChange={(e) =>
+                              setCustomPaymentBase(e.target.value as PaymentMethod)
+                            }
+                            aria-label="Tipo base da forma de pagamento"
+                          >
+                            {BASE_PAYMENT_METHODS.map((pm) => (
+                              <option key={pm} value={pm}>
+                                Base: {pm}
+                              </option>
+                            ))}
+                          </Select>
+                          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                            <input
+                              type="checkbox"
+                              checked={saveCustomPaymentPref}
+                              onChange={(e) => setSaveCustomPaymentPref(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-cyan-600"
+                            />
+                            Salvar nas preferências
+                          </label>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               <div>
@@ -455,13 +705,12 @@ export function TransactionsSection({
                 >
                   Data (Vencimento / Pagamento)
                 </label>
-                <Input
+                <DatePicker
                   id="tx-new-date"
-                  inputSize="sm"
-                  type="date"
-                  required
+                  size="sm"
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={setDate}
+                  ariaLabel="Data de vencimento ou pagamento"
                 />
                 {date && date.slice(0, 7) !== monthKey && (
                   <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">
@@ -527,6 +776,32 @@ export function TransactionsSection({
                     ))}
                     <option value="">Sem vínculo a meta</option>
                   </Select>
+                </div>
+              )}
+
+              {isBusinessWorkspace && (
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="tx-new-cc"
+                    className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    Projeto / Centro de Custo (opcional)
+                  </label>
+                  <Input
+                    id="tx-new-cc"
+                    inputSize="sm"
+                    type="text"
+                    list="business-cost-centers"
+                    maxLength={60}
+                    value={costCenter}
+                    onChange={(e) => setCostCenter(e.target.value)}
+                    placeholder="Ex.: Operacional, Marketing, Projeto Cliente…"
+                  />
+                  <datalist id="business-cost-centers">
+                    {costCenterSuggestions.map((cc) => (
+                      <option key={cc} value={cc} />
+                    ))}
+                  </datalist>
                 </div>
               )}
             </div>
@@ -632,6 +907,25 @@ export function TransactionsSection({
               </Select>
             </div>
 
+            {isBusinessWorkspace && (
+              <div className="w-44">
+                <Select
+                  aria-label="Filtrar por centro de custo"
+                  selectSize="sm"
+                  value={costCenterFilter}
+                  onChange={(e) => setCostCenterFilter(e.target.value)}
+                >
+                  <option value="TODOS">Centro de custo: Todos</option>
+                  <option value="__NONE__">Sem centro de custo</option>
+                  {usedCostCenters.map((cc) => (
+                    <option key={cc} value={cc}>
+                      {cc}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
             <div className="w-full sm:w-52">
               <Input
                 inputSize="sm"
@@ -649,8 +943,36 @@ export function TransactionsSection({
       {/* Lista Mobile + Tabela Desktop */}
       <div className="border-t border-[var(--border-subtle)]">
         {filteredRows.length === 0 ? (
-          <div className="py-12 text-center text-sm text-[var(--text-muted)]">
-            Nenhum lançamento encontrado para os filtros selecionados.
+          <div className="p-5">
+            <EmptyState
+              compact
+              icon={<ArrowLeftRight />}
+              title={
+                unifiedRows.length === 0
+                  ? 'Nenhum lançamento cadastrado neste mês'
+                  : 'Nenhum lançamento encontrado para os filtros'
+              }
+              description={
+                unifiedRows.length === 0
+                  ? 'Adicione suas entradas, contas fixas e gastos do mês para acompanhar a sobra em tempo real.'
+                  : 'Ajuste os filtros de tipo, status ou busca para visualizar outros lançamentos.'
+              }
+              action={
+                unifiedRows.length === 0 ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setDate(defaultDateForMonth());
+                      setIsFormOpen(true);
+                    }}
+                    icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                  >
+                    Novo lançamento
+                  </Button>
+                ) : undefined
+              }
+            />
           </div>
         ) : (
           <>
@@ -667,7 +989,7 @@ export function TransactionsSection({
                           {row.description}
                         </p>
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          {row.category} · {row.paymentMethod} · {formatDateBR(row.date)}
+                          {row.category} · {formatPaymentMethodDisplay(row.paymentMethod, row.notes)} · {formatDateBR(row.date)}
                         </p>
                         {row.kind === 'EXPENSE' &&
                           !isPaid &&
@@ -716,6 +1038,9 @@ export function TransactionsSection({
                         <Badge tone={row.isPlanned ? 'neutral' : 'amber'}>
                           {row.isPlanned ? 'Planejado' : 'Não planejado'}
                         </Badge>
+                        {row.costCenter && (
+                          <Badge tone="violet">{row.costCenter}</Badge>
+                        )}
                       </div>
 
                       <Button
@@ -818,6 +1143,18 @@ export function TransactionsSection({
                                       </span>
                                     </div>
                                   )}
+                                  {isBusinessWorkspace && (
+                                    <Input
+                                      inputSize="sm"
+                                      type="text"
+                                      list="business-cost-centers"
+                                      maxLength={60}
+                                      value={editCostCenter}
+                                      onChange={(e) => setEditCostCenter(e.target.value)}
+                                      placeholder="Projeto / Centro de Custo…"
+                                      aria-label="Projeto ou centro de custo"
+                                    />
+                                  )}
                                 </div>
                               ) : (
                                 <>
@@ -826,6 +1163,9 @@ export function TransactionsSection({
                                   </div>
                                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                     {row.isFixed && <Badge tone="cyan">Conta Fixa</Badge>}
+                                    {row.costCenter && (
+                                      <Badge tone="violet">{row.costCenter}</Badge>
+                                    )}
                                     {row.kind === 'EXPENSE' &&
                                       !isPaid &&
                                       isHydrated &&
@@ -868,7 +1208,33 @@ export function TransactionsSection({
                                     </option>
                                   ),
                                 )}
+                                {(performancePrefs.customCategories ?? [])
+                                  .filter((c) => c.kind === row.kind)
+                                  .map((cat) => (
+                                    <option key={cat.id} value={cat.name}>
+                                      {cat.name}
+                                    </option>
+                                  ))}
+                                {!(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(
+                                  editCategory,
+                                ) &&
+                                  !(performancePrefs.customCategories ?? []).some(
+                                    (c) => c.kind === row.kind && c.name === editCategory,
+                                  ) && (
+                                    <option value={editCategory}>{editCategory}</option>
+                                  )}
                               </Select>
+                              {editCategory === 'Outros' && (
+                                <Input
+                                  inputSize="sm"
+                                  type="text"
+                                  maxLength={48}
+                                  value={editCustomCategory}
+                                  onChange={(e) => setEditCustomCategory(e.target.value)}
+                                  placeholder="Especificar categoria…"
+                                  aria-label="Especificar outra categoria"
+                                />
+                              )}
                               {row.kind === 'EXPENSE' &&
                                 (editCategory === 'Reserva / Metas' || row.goalId) && (
                                   <Select
@@ -892,7 +1258,9 @@ export function TransactionsSection({
                         </TableCell>
 
                         <TableCell className={rowPad}>
-                          <Badge tone="neutral">{row.paymentMethod}</Badge>
+                          <Badge tone="neutral">
+                            {formatPaymentMethodDisplay(row.paymentMethod, row.notes)}
+                          </Badge>
                         </TableCell>
 
                         <TableCell
@@ -902,12 +1270,12 @@ export function TransactionsSection({
                           )}
                         >
                           {isEditing ? (
-                            <Input
-                              inputSize="sm"
-                              type="date"
+                            <DatePicker
+                              size="sm"
                               value={editDate}
-                              onChange={(e) => setEditDate(e.target.value)}
-                              aria-label="Data do lançamento"
+                              onChange={setEditDate}
+                              ariaLabel="Data do lançamento"
+                              className="min-w-[138px]"
                             />
                           ) : (
                             formatDateBR(row.date)
@@ -1029,6 +1397,11 @@ export function TransactionsSection({
           </>
         )}
       </div>
+
+      <ImportDataModal
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+      />
     </Card>
   );
 }

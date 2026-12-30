@@ -6,6 +6,7 @@ import type {
   PaymentMethod,
   TransactionStatus,
 } from '../types/finance';
+import type { CustomPaymentMethod } from '../types/performance';
 import type { DailyHabit, RoutineCategoryId } from '../types/routine';
 
 export type QuickAddSuggestion =
@@ -15,6 +16,7 @@ export type QuickAddSuggestion =
       amount: number;
       category: ExpenseCategory;
       paymentMethod: PaymentMethod;
+      customPaymentMethodName?: string;
       status: TransactionStatus;
       isPlanned: boolean;
     }
@@ -24,6 +26,7 @@ export type QuickAddSuggestion =
       amount: number;
       category: IncomeCategory;
       paymentMethod: PaymentMethod;
+      customPaymentMethodName?: string;
       status: TransactionStatus;
       isPlanned: boolean;
     }
@@ -35,6 +38,7 @@ export type QuickAddSuggestion =
       amount: number;
       description: string;
       paymentMethod: PaymentMethod;
+      customPaymentMethodName?: string;
     }
   | {
       kind: 'ROUTINE_TASK';
@@ -92,13 +96,30 @@ function extractAmount(text: string): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function detectPaymentMethod(text: string, fallback: PaymentMethod): PaymentMethod {
-  for (const entry of PAYMENT_KEYWORDS) {
-    if (entry.pattern.test(text)) {
-      return entry.method;
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function detectPaymentMethod(
+  text: string,
+  fallback: PaymentMethod,
+  customMethods: CustomPaymentMethod[] = [],
+): { method: PaymentMethod; customName?: string } {
+  const sortedCustom = [...customMethods]
+    .filter((c) => c.name.trim().length >= 2)
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const custom of sortedCustom) {
+    const re = new RegExp(`\\b${escapeRegex(custom.name.trim())}\\b`, 'i');
+    if (re.test(text)) {
+      return { method: custom.category, customName: custom.name.trim() };
     }
   }
-  return fallback;
+  for (const entry of PAYMENT_KEYWORDS) {
+    if (entry.pattern.test(text)) {
+      return { method: entry.method };
+    }
+  }
+  return { method: fallback };
 }
 
 function detectStatus(text: string): TransactionStatus {
@@ -127,8 +148,15 @@ function cleanDescriptionSegment(segment: string): string {
   return cleaned;
 }
 
-function stripTokens(text: string): string {
-  const withoutTokens = text
+function stripTokens(text: string, customMethodName?: string): string {
+  let working = text;
+  if (customMethodName) {
+    working = working.replace(
+      new RegExp(`\\b${escapeRegex(customMethodName)}\\b`, 'gi'),
+      '',
+    );
+  }
+  const withoutTokens = working
     .replace(AMOUNT_GLOBAL_RE, '')
     .replace(/\b(a\s+pagar|em\s+aberto)\b/gi, '')
     .replace(/\b(pendente|pag[oa]|recebid[oa])\b/gi, '')
@@ -159,6 +187,7 @@ export function parseQuickAddInput(
   rawInput: string,
   goals: FinancialGoal[],
   habits: DailyHabit[] = [],
+  customPaymentMethods: CustomPaymentMethod[] = [],
 ): QuickAddSuggestion | null {
   const input = rawInput.trim();
   if (!input) return null;
@@ -178,6 +207,11 @@ export function parseQuickAddInput(
       }) ?? goals[0];
 
     if (matchedGoal) {
+      const detectedPm = detectPaymentMethod(
+        input,
+        isWithdraw ? 'Pix' : 'Cofrinho',
+        customPaymentMethods,
+      );
       return {
         kind: 'GOAL_MOVEMENT',
         goalId: matchedGoal.id,
@@ -185,7 +219,8 @@ export function parseQuickAddInput(
         movementType,
         amount,
         description: `${isWithdraw ? 'Resgate' : 'Aporte'} rápido: ${matchedGoal.name}`,
-        paymentMethod: detectPaymentMethod(input, isWithdraw ? 'Pix' : 'Cofrinho'),
+        paymentMethod: detectedPm.method,
+        ...(detectedPm.customName ? { customPaymentMethodName: detectedPm.customName } : {}),
       };
     }
   }
@@ -197,13 +232,15 @@ export function parseQuickAddInput(
     else if (/freela/i.test(lower)) category = 'Freelance';
     else if (/reembolso/i.test(lower)) category = 'Reembolso';
 
-    const cleanDesc = stripTokens(input) || category;
+    const detectedPm = detectPaymentMethod(input, 'Pix', customPaymentMethods);
+    const cleanDesc = stripTokens(input, detectedPm.customName) || category;
     return {
       kind: 'INCOME',
       description: capitalizeFirst(cleanDesc),
       amount,
       category,
-      paymentMethod: detectPaymentMethod(input, 'Pix'),
+      paymentMethod: detectedPm.method,
+      ...(detectedPm.customName ? { customPaymentMethodName: detectedPm.customName } : {}),
       status: detectStatus(input),
       isPlanned: false,
     };
@@ -221,18 +258,20 @@ export function parseQuickAddInput(
       }
     }
 
-    const paymentMethod = detectPaymentMethod(
+    const detectedPm = detectPaymentMethod(
       input,
       category === 'Alimentação' ? 'Débito' : 'Pix',
+      customPaymentMethods,
     );
-    const cleanDesc = stripTokens(input) || category;
+    const cleanDesc = stripTokens(input, detectedPm.customName) || category;
 
     return {
       kind: 'EXPENSE',
       description: capitalizeFirst(cleanDesc),
       amount,
       category,
-      paymentMethod,
+      paymentMethod: detectedPm.method,
+      ...(detectedPm.customName ? { customPaymentMethodName: detectedPm.customName } : {}),
       status: detectStatus(input),
       isPlanned: false,
     };

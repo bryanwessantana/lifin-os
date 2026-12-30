@@ -66,7 +66,7 @@ export const BUILTIN_MONTH_TEMPLATES: MonthTemplate[] = [
         isFixed: true,
       },
       {
-        description: 'BYU-Pathway Worldwide',
+        description: 'Faculdade / Curso',
         category: 'Educação',
         amount: 310,
         paymentMethod: 'Crédito',
@@ -152,10 +152,10 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
   {
     id: 'tpl-week-padrao',
     name: 'Semana Padrão',
-    description: 'Equilíbrio entre 3 treinos, 2 aulas de Karatê, BYU e Alura.',
+    description: 'Equilíbrio entre treinos físicos, estudos, trabalho e revisão financeira.',
     weeklyTasks: [
       {
-        title: 'Concluir módulo semanal da BYU-Pathway',
+        title: 'Concluir módulo semanal da faculdade ou curso',
         category: 'ESTUDOS',
         day: 'SAB',
         targetCount: 3,
@@ -165,7 +165,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'ALTA',
       },
       {
-        title: 'Completar 3 treinos de Academia (Push/Pull/Legs)',
+        title: 'Completar 3 treinos de Academia',
         category: 'TREINO_SAUDE',
         targetCount: 3,
         completedCount: 0,
@@ -174,7 +174,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'ALTA',
       },
       {
-        title: 'Participar de 2 aulas de Karatê',
+        title: 'Praticar 2 sessões de cardio ou esporte',
         category: 'TREINO_SAUDE',
         targetCount: 2,
         completedCount: 0,
@@ -183,7 +183,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'MEDIA',
       },
       {
-        title: 'Revisar orçamento e lançamentos no Life & Finance OS',
+        title: 'Revisar orçamento e lançamentos da semana',
         category: 'PLANEJAMENTO',
         day: 'DOM',
         targetCount: 1,
@@ -196,11 +196,11 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
   },
   {
     id: 'tpl-week-pesada',
-    name: 'Semana Pesada de Treinos/Estudos',
-    description: 'Foco máximo em performance física, Study Saturday estendido e entregas.',
+    name: 'Semana Intensa de Treinos e Estudos',
+    description: 'Foco máximo em performance física, blocos extras de estudo e entregas.',
     weeklyTasks: [
       {
-        title: 'Academia Push/Pull/Legs + Cardio Extra (4 sessões)',
+        title: 'Treinos de força + cardio extra (4 sessões)',
         category: 'TREINO_SAUDE',
         targetCount: 4,
         completedCount: 0,
@@ -209,7 +209,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'ALTA',
       },
       {
-        title: 'Karatê Intensivo (Kata + Kumite)',
+        title: 'Modalidade esportiva ou corrida (2 sessões)',
         category: 'TREINO_SAUDE',
         targetCount: 2,
         completedCount: 0,
@@ -218,7 +218,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'ALTA',
       },
       {
-        title: 'Imersão Alura + Projeto Next.js (6 blocos)',
+        title: 'Imersão em curso ou projeto pessoal (6 blocos)',
         category: 'ESTUDOS',
         day: 'SAB',
         targetCount: 6,
@@ -228,7 +228,7 @@ export const BUILTIN_WEEK_TEMPLATES: WeekTemplate[] = [
         priority: 'ALTA',
       },
       {
-        title: 'Entrega antecipada BYU-Pathway',
+        title: 'Entrega antecipada de atividades da semana',
         category: 'ESTUDOS',
         day: 'QUA',
         targetCount: 2,
@@ -254,6 +254,21 @@ export function loadCustomMonthTemplates(): MonthTemplate[] {
 export function saveCustomMonthTemplate(template: MonthTemplate): MonthTemplate[] {
   const existing = loadCustomMonthTemplates();
   const next = [...existing, template];
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(MONTH_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export function updateCustomMonthTemplate(template: MonthTemplate): MonthTemplate[] {
+  const existing = loadCustomMonthTemplates();
+  const next = existing.some((t) => t.id === template.id)
+    ? existing.map((t) => (t.id === template.id ? template : t))
+    : [...existing, template];
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(MONTH_TEMPLATES_KEY, JSON.stringify(next));
@@ -308,6 +323,34 @@ export function loadCustomWeekTemplates(): WeekTemplate[] {
 export function saveCustomWeekTemplate(template: WeekTemplate): WeekTemplate[] {
   const existing = loadCustomWeekTemplates();
   const next = [...existing, template];
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(WEEK_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export function updateCustomWeekTemplate(template: WeekTemplate): WeekTemplate[] {
+  const existing = loadCustomWeekTemplates();
+  const next = existing.some((t) => t.id === template.id)
+    ? existing.map((t) => (t.id === template.id ? template : t))
+    : [...existing, template];
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(WEEK_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export function deleteCustomWeekTemplate(id: string): WeekTemplate[] {
+  const existing = loadCustomWeekTemplates();
+  const next = existing.filter((t) => t.id !== id);
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(WEEK_TEMPLATES_KEY, JSON.stringify(next));

@@ -40,6 +40,22 @@ export async function POST(request: NextRequest) {
       completed: parsed.data.completed,
       sortOrder: parsed.data.sortOrder,
     })
+    .onConflictDoUpdate({
+      target: trainingItems.id,
+      set: {
+        planTitle: parsed.data.planTitle,
+        planType: parsed.data.planType,
+        scheduleDays: parsed.data.scheduleDays,
+        durationMinutes: parsed.data.durationMinutes,
+        focus: parsed.data.focus,
+        name: parsed.data.name,
+        details: parsed.data.details,
+        completed: parsed.data.completed,
+        sortOrder: parsed.data.sortOrder,
+        updatedAt: new Date(),
+      },
+      setWhere: eq(trainingItems.userId, auth.session.userId),
+    })
     .returning();
 
   return NextResponse.json({ item: created }, { status: 201 });
@@ -68,6 +84,37 @@ export async function PATCH(request: NextRequest) {
     .returning();
 
   if (!updated) {
+    // Fallback resiliente: se o item ainda não foi inserido (ex.: clique rápido após criação,
+    // restauração de desfazer ou item local migrado), realiza upsert seguro vinculado ao usuário.
+    const fallbackCreate = validateTrainingItemCreate(body);
+    if (fallbackCreate.ok) {
+      const [inserted] = await db
+        .insert(trainingItems)
+        .values({
+          id: parsed.data.id,
+          userId: auth.session.userId,
+          planTitle: fallbackCreate.data.planTitle,
+          planType: fallbackCreate.data.planType,
+          scheduleDays: fallbackCreate.data.scheduleDays,
+          durationMinutes: fallbackCreate.data.durationMinutes,
+          focus: fallbackCreate.data.focus,
+          name: fallbackCreate.data.name,
+          details: fallbackCreate.data.details,
+          completed: parsed.data.updates.completed ?? fallbackCreate.data.completed,
+          sortOrder: fallbackCreate.data.sortOrder,
+        })
+        .onConflictDoUpdate({
+          target: trainingItems.id,
+          set: { ...parsed.data.updates, updatedAt: new Date() },
+          setWhere: eq(trainingItems.userId, auth.session.userId),
+        })
+        .returning();
+
+      if (inserted) {
+        return NextResponse.json({ item: inserted }, { status: 200 });
+      }
+    }
+
     return NextResponse.json(
       { error: 'not_found', message: 'Item de treino não encontrado.' },
       { status: 404 },

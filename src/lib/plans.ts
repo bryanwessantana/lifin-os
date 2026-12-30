@@ -360,8 +360,8 @@ export function getEntitlements(subscription: PlanSubscription): Entitlements {
 /** Rotas que exigem uma feature (prefixo). Rotas fora do mapa são livres. */
 export const ROUTE_FEATURES: Array<{ prefix: string; feature: FeatureId }> = [
   { prefix: '/finances', feature: 'finance' },
+  { prefix: '/goals', feature: 'goals' },
   { prefix: '/routine', feature: 'routine' },
-  { prefix: '/goals', feature: 'performance' },
   { prefix: '/performance', feature: 'performance' },
 ];
 

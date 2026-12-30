@@ -4,22 +4,38 @@ import { cn } from '@/lib/cn';
 interface EmptyStateProps {
   icon: ReactNode;
   title: string;
-  description?: ReactNode;
+  description?: string;
   action?: ReactNode;
+  compact?: boolean;
   className?: string;
 }
 
-export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  compact = false,
+  className,
+}: EmptyStateProps) {
   return (
-    <div className={cn('flex flex-col items-center justify-center gap-3 px-6 py-10 text-center', className)}>
-      <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-[var(--text-muted)] ring-1 ring-[var(--border-subtle)] [&_svg]:h-5 [&_svg]:w-5">
+    <div
+      className={cn(
+        'flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 px-5 text-center',
+        compact ? 'py-7' : 'py-10',
+        className,
+      )}
+    >
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] shadow-xs [&>svg]:h-4 [&>svg]:w-4">
         {icon}
-      </span>
-      <div className="space-y-1">
-        <p className="text-sm font-semibold text-[var(--text-primary)]">{title}</p>
-        {description && <p className="mx-auto max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">{description}</p>}
       </div>
-      {action}
+      <p className="text-sm font-medium text-[var(--text-primary)]">{title}</p>
+      {description && (
+        <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+          {description}
+        </p>
+      )}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }

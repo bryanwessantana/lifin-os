@@ -84,7 +84,7 @@ export function generateCoachInsights(input: CoachContextInput): CoachInsight[] 
   if (combinedIndex < input.consistencyTarget) {
     const gap = input.consistencyTarget - combinedIndex;
     const weaker =
-      weeklyPercent < dailyPercent ? 'Weekly Tasks' : 'Daily Tasks (Seg–Dom)';
+      weeklyPercent < dailyPercent ? 'Tarefas Semanais' : 'Hábitos Diários';
     insights.push({
       id: 'routine-below-target',
       module: 'ROUTINE',

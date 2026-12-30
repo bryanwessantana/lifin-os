@@ -20,6 +20,7 @@ import {
   getPreviousMonthKey,
   rolloverUncompletedWeeklyTasks,
 } from './calculations';
+import { formatWeekRangeLabel, snapToWeekMonday } from './dateUtils';
 import type { ExpenseItem, FinancialGoal, MonthlyFinanceRecord } from '../types/finance';
 import type { DailyHabit, RoutineWeekData, WeeklyTask } from '../types/routine';
 
@@ -485,6 +486,42 @@ describe('Consolidated performance calculations', () => {
     assert.equal(deficitSummary.unmetCount, 1);
   });
 
+  it('treats zero-target goals and zero monthly savings target as neutral (not 100% achieved)', () => {
+    const emptyMonth: MonthlyFinanceRecord = {
+      monthKey: '2026-12',
+      year: 2026,
+      month: 12,
+      label: 'Dezembro 2026',
+      incomes: [],
+      expenses: [],
+    };
+    const zeroGoal: FinancialGoal = {
+      id: 'g-zero',
+      name: 'Meta sem alvo',
+      category: 'Segurança',
+      targetAmount: 0,
+      initialBalance: 0,
+      priority: 'MEDIA',
+      color: '#06b6d4',
+      movements: [],
+    };
+
+    const progress = calculateGoalProgress(zeroGoal);
+    assert.equal(progress.percentAchieved, 0);
+    assert.equal(progress.isGoalMet, false);
+
+    const summary = calculateConsolidatedFinancialGoals([zeroGoal], emptyMonth, 0);
+    assert.equal(summary.monthlyFlowRow.hasTarget, false);
+    assert.equal(summary.monthlyFlowRow.percentAchieved, 0);
+    assert.equal(summary.monthlyFlowRow.isMet, false);
+    assert.equal(summary.goalRows[0].hasTarget, false);
+    assert.equal(summary.goalRows[0].percentAchieved, 0);
+    assert.equal(summary.goalRows[0].isMet, false);
+    assert.equal(summary.metCount, 0);
+    assert.equal(summary.unmetCount, 0);
+    assert.equal(summary.overallPercent, 0);
+  });
+
   it('computes period adherence snapshots with custom weights', () => {
     const mockRoutine: RoutineWeekData = {
       weekLabel: 'Semana Teste',
@@ -557,15 +594,60 @@ describe('Consolidated performance calculations', () => {
       ],
     };
 
-    const snap = calculatePeriodAdherenceSnapshots(mockRoutine, {
-      weekly: 50,
-      daily: 50,
-    });
-    assert.equal(snap.weeklyPercent, 50);
-    assert.equal(snap.dailyPercent, 100);
-    assert.equal(snap.combinedIndex, 75);
-    assert.equal(snap.weeklySeries.length, 7);
-    assert.equal(snap.quarterlySeries.length, 1);
-    assert.equal(snap.semiannualSeries.length, 2);
+    const snapQ1 = calculatePeriodAdherenceSnapshots(
+      mockRoutine,
+      { weekly: 50, daily: 50 },
+      { referenceDate: '2026-02-15' },
+    );
+    assert.equal(snapQ1.weeklyPercent, 50);
+    assert.equal(snapQ1.dailyPercent, 100);
+    assert.equal(snapQ1.combinedIndex, 75);
+    assert.equal(snapQ1.weeklySeries.length, 7);
+    assert.deepEqual(
+      snapQ1.quarterlySeries.map((q) => q.label),
+      ['Q1'],
+    );
+    assert.equal(snapQ1.semiannualSeries.length, 2);
+
+    // Em Q2 (Abr–Jun) sem dados futuros, mostra Q1 e Q2
+    const snapQ2 = calculatePeriodAdherenceSnapshots(
+      mockRoutine,
+      { weekly: 50, daily: 50 },
+      { referenceDate: '2026-05-10' },
+    );
+    assert.deepEqual(
+      snapQ2.quarterlySeries.map((q) => q.label),
+      ['Q1', 'Q2'],
+    );
+
+    // Com dados planejados/reportados em quarter futuro (Q3), exibe o ano todo (Q1–Q4)
+    const snapWithFuture = calculatePeriodAdherenceSnapshots(
+      {
+        ...mockRoutine,
+        roadmap: [
+          ...mockRoutine.roadmap,
+          {
+            id: 'rm-q3',
+            phase: 'Q3 2026',
+            title: 'Fase 3',
+            period: 'Jul-Set',
+            milestones: [{ id: 'm3', title: 'Marco futuro', completed: false, category: 'ESTUDOS' }],
+          },
+        ],
+      },
+      { weekly: 50, daily: 50 },
+      { referenceDate: '2026-02-15' },
+    );
+    assert.deepEqual(
+      snapWithFuture.quarterlySeries.map((q) => q.label),
+      ['Q1', 'Q2', 'Q3', 'Q4'],
+    );
+  });
+
+  it('formats Monday-to-Sunday week range label cleanly across month boundaries', () => {
+    assert.equal(snapToWeekMonday('2026-12-30'), '2026-12-28');
+    assert.equal(formatWeekRangeLabel('2026-12-28', 'pt-BR'), 'Seg 28 até Dom 3');
+    assert.equal(formatWeekRangeLabel('2026-12-30', 'pt-BR'), 'Seg 28 até Dom 3');
+    assert.equal(formatWeekRangeLabel('2026-12-28', 'en'), 'Mon 28 to Sun 3');
   });
 });
