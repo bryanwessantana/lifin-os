@@ -345,19 +345,25 @@ export function mapDatabaseBootstrapToLifeOs(
   /* 2. RoutineData */
   const baseRoutine = createEmptyRoutineWeekData();
 
-  const mergedCategories: Record<RoutineCategoryId, RoutineCategoryConfig> = {
+  let mergedCategories: Record<string, RoutineCategoryConfig> = {
     ...baseRoutine.categories,
   };
-  if (isObject(prefs?.routineCategories)) {
+  if (isObject(prefs?.routineCategories) && Object.keys(prefs.routineCategories).length > 0) {
+    const customMap: Record<string, RoutineCategoryConfig> = {};
     for (const [key, val] of Object.entries(prefs.routineCategories)) {
-      if (key in mergedCategories && isObject(val)) {
-        const id = key as RoutineCategoryId;
-        mergedCategories[id] = {
-          ...mergedCategories[id],
-          label: typeof val.label === 'string' ? val.label : mergedCategories[id].label,
-          color: typeof val.color === 'string' ? val.color : mergedCategories[id].color,
-        };
-      }
+      if (!key.trim() || !isObject(val)) continue;
+      const id = key as RoutineCategoryId;
+      const base = baseRoutine.categories[id];
+      customMap[id] = {
+        id,
+        label: typeof val.label === 'string' && val.label.trim() ? val.label.trim() : base?.label ?? id,
+        color: typeof val.color === 'string' && val.color.trim() ? val.color.trim() : base?.color ?? '#0891b2',
+        bgClass: typeof val.bgClass === 'string' ? val.bgClass : base?.bgClass ?? 'bg-cyan-100',
+        textClass: typeof val.textClass === 'string' ? val.textClass : base?.textClass ?? 'text-cyan-800',
+      };
+    }
+    if (Object.keys(customMap).length > 0) {
+      mergedCategories = customMap;
     }
   }
 

@@ -1,15 +1,18 @@
 'use client';
 
-import { ArrowRightToLine, ListChecks, Minus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRightToLine, ListChecks, Minus, Palette, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { useLifeOs } from '@/context/LifeOsContext';
 import { calculateWeeklyTasksPercent } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
 import { formatPercent } from '@/lib/format';
+import { RoutineCategoriesManager } from './RoutineCategoriesManager';
 import {
   DAYS_OF_WEEK,
   type DayOfWeek,
@@ -29,7 +32,7 @@ export interface NewWeeklyTaskPayload {
 
 interface WeeklyTasksSectionProps {
   tasks: WeeklyTask[];
-  categories: Record<RoutineCategoryId, RoutineCategoryConfig>;
+  categories: Record<string, RoutineCategoryConfig>;
   onAddTask: (payload: NewWeeklyTaskPayload) => void;
   onToggleComplete: (id: string) => void;
   onUpdateCount: (id: string, delta: number) => void;
@@ -57,9 +60,15 @@ export function WeeklyTasksSection({
   onDeleteTask,
   onRolloverUncompleted,
 }: WeeklyTasksSectionProps) {
+  const { accountProfile, updateRoutineCategory, addRoutineCategory, deleteRoutineCategory } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isCatsOpen, setIsCatsOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<RoutineCategoryId>('ESTUDOS');
+  const categoryList = Object.values(categories);
+  const defaultCatId = (categoryList[0]?.id ?? 'ESTUDOS') as RoutineCategoryId;
+  const [category, setCategory] = useState<RoutineCategoryId>(defaultCatId);
+  const effectiveCategory = category in categories ? category : defaultCatId;
   const [targetCount, setTargetCount] = useState('1');
   const [priority, setPriority] = useState<TaskPriority>('ALTA');
   const [day, setDay] = useState<DayOfWeek | ''>('');
@@ -79,7 +88,7 @@ export function WeeklyTasksSection({
 
     onAddTask({
       title: title.trim(),
-      category,
+      category: effectiveCategory,
       targetCount: parsedTarget,
       priority,
       day: day || undefined,
@@ -114,15 +123,28 @@ export function WeeklyTasksSection({
         icon={<ListChecks />}
         title={
           <span className="flex flex-wrap items-center gap-2">
-            Weekly Tasks
+            {isEn ? 'Weekly Tasks' : 'Tarefas Semanais'}
             <Badge tone="cyan" className="font-mono">
               {formatPercent(weeklyPercent)}
             </Badge>
           </span>
         }
-        description="Metas e entregas da semana com acompanhamento de progresso."
+        description={
+          isEn
+            ? 'Weekly goals and deliverables with progress tracking.'
+            : 'Metas e entregas da semana com acompanhamento de progresso.'
+        }
         actions={
           <>
+            <Button
+              variant={isCatsOpen ? 'secondary' : 'outline'}
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => setIsCatsOpen((prev) => !prev)}
+              icon={<Palette className="h-3.5 w-3.5" aria-hidden="true" />}
+            >
+              {isCatsOpen ? 'Ocultar categorias' : 'Categorias'}
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -154,6 +176,15 @@ export function WeeklyTasksSection({
       />
 
       <CardContent className="space-y-4">
+        {isCatsOpen && (
+          <RoutineCategoriesManager
+            categories={categories}
+            onUpdateCategory={updateRoutineCategory}
+            onAddCategory={addRoutineCategory}
+            onDeleteCategory={deleteRoutineCategory}
+          />
+        )}
+
         {isFormOpen && (
           <form
             onSubmit={handleSubmit}
@@ -173,7 +204,7 @@ export function WeeklyTasksSection({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ex: Entregar módulo BYU, 3 treinos…"
+                placeholder="Ex.: Entregar projeto, 3 treinos, faculdade / curso…"
               />
             </div>
 
@@ -187,7 +218,7 @@ export function WeeklyTasksSection({
               <Select
                 id="wt-new-cat"
                 selectSize="sm"
-                value={category}
+                value={effectiveCategory}
                 onChange={(e) => setCategory(e.target.value as RoutineCategoryId)}
               >
                 {Object.values(categories).map((cat) => (
@@ -252,9 +283,22 @@ export function WeeklyTasksSection({
         )}
 
         {tasks.length === 0 ? (
-          <p className="py-8 text-center text-sm text-[var(--text-muted)]">
-            Nenhuma tarefa semanal cadastrada.
-          </p>
+          <EmptyState
+            compact
+            icon={<ListChecks />}
+            title="Nenhuma tarefa semanal cadastrada"
+            description="Adicione entregas, metas de estudo, saúde ou projetos para acompanhar seu avanço na semana."
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setIsFormOpen(true)}
+                icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+              >
+                Nova tarefa
+              </Button>
+            }
+          />
         ) : (
           <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)]">
             {tasks.map((task) => {

@@ -15,11 +15,12 @@ import { isLocalDemoAllowed } from '@/lib/demoMode';
 export function AuthGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { isHydrated, authSession } = useLifeOs();
+  const { isSessionChecked, authSession } = useLifeOs();
   const allowLocalDemo = isLocalDemoAllowed();
 
-  const checkingProdSession = !allowLocalDemo && !isHydrated;
-  const blocked = isHydrated && !authSession.isAuthenticated;
+  // Libera o shell assim que /api/auth/session confirma a sessão, sem esperar o bootstrap completo
+  const checkingProdSession = !allowLocalDemo && !isSessionChecked;
+  const blocked = isSessionChecked && !authSession.isAuthenticated;
 
   useEffect(() => {
     if (!blocked) return;
@@ -36,14 +37,33 @@ export function AuthGuard({ children }: { children: ReactNode }) {
     router.replace(next);
   }, [blocked, pathname, router]);
 
-  if (checkingProdSession || blocked) {
+  if (checkingProdSession) {
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-[100] flex min-h-dvh items-center justify-center gap-2 bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]"
+          role="status"
+        >
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Verificando sessão…
+        </div>
+        {/* Mantém o segmento filho montado no shell estático (apenas skeleton, sem dados privados)
+            para que o validador de navegação instantânea do Next.js 16 não descarte `{children}`. */}
+        <div className="hidden" aria-hidden="true">
+          {children}
+        </div>
+      </>
+    );
+  }
+
+  if (blocked) {
     return (
       <div
         className="flex min-h-dvh items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
         role="status"
       >
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-        {checkingProdSession ? 'Verificando sessão…' : 'Redirecionando para o login…'}
+        Redirecionando para o login…
       </div>
     );
   }

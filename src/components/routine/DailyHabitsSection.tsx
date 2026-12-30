@@ -1,10 +1,11 @@
 'use client';
 
-import { Check, Dot, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { Check, Dot, Palette, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import {
@@ -22,6 +23,7 @@ import {
 } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
 import { formatPercent } from '@/lib/format';
+import { RoutineCategoriesManager } from './RoutineCategoriesManager';
 import {
   DAYS_OF_WEEK,
   type DailyHabit,
@@ -32,7 +34,7 @@ import {
 
 interface DailyHabitsSectionProps {
   habits: DailyHabit[];
-  categories: Record<RoutineCategoryId, RoutineCategoryConfig>;
+  categories: Record<string, RoutineCategoryConfig>;
   onToggleHabitDay: (habitId: string, day: DayOfWeek) => void;
   onAddHabit: (payload: {
     title: string;
@@ -49,12 +51,17 @@ export function DailyHabitsSection({
   onAddHabit,
   onDeleteHabit,
 }: DailyHabitsSectionProps) {
-  const { density } = useLifeOs();
+  const { accountProfile, density, updateRoutineCategory, addRoutineCategory, deleteRoutineCategory } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const rowPad = density === 'compact' ? 'py-2' : 'py-3';
 
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isCatsOpen, setIsCatsOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<RoutineCategoryId>('TREINO_SAUDE');
+  const categoryList = Object.values(categories);
+  const defaultCatId = (categoryList[0]?.id ?? 'TREINO_SAUDE') as RoutineCategoryId;
+  const [category, setCategory] = useState<RoutineCategoryId>(defaultCatId);
+  const effectiveCategory = category in categories ? category : defaultCatId;
   const [targetDays, setTargetDays] = useState('7');
 
   const weeklyAverage = calculateDailyTasksWeeklyAverage(habits);
@@ -64,7 +71,7 @@ export function DailyHabitsSection({
     if (!title.trim()) return;
     onAddHabit({
       title: title.trim(),
-      category,
+      category: effectiveCategory,
       targetDaysPerWeek: Math.min(7, Math.max(1, Number(targetDays) || 7)),
     });
     setTitle('');
@@ -78,31 +85,57 @@ export function DailyHabitsSection({
         icon={<Repeat />}
         title={
           <span className="flex flex-wrap items-center gap-2">
-            Daily Tasks (Hábitos Seg–Dom)
+            {isEn ? 'Daily Habits' : 'Hábitos Diários'}
             <Badge tone="emerald" className="font-mono">
-              Média: {formatPercent(weeklyAverage)}
+              {isEn ? 'Avg' : 'Média'}: {formatPercent(weeklyAverage)}
             </Badge>
           </span>
         }
-        description="Marque cada dia concluído para atualizar automaticamente a média semanal."
+        description={
+          isEn
+            ? 'Check off each completed day to automatically update your weekly average.'
+            : 'Marque cada dia concluído para atualizar automaticamente a média semanal.'
+        }
         actions={
-          <Button
-            variant={isFormOpen ? 'outline' : 'primary'}
-            size="sm"
-            className="w-full sm:w-auto"
-            onClick={() => setIsFormOpen((prev) => !prev)}
-            icon={
-              isFormOpen ? (
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              )
-            }
-          >
-            {isFormOpen ? 'Fechar' : 'Novo hábito'}
-          </Button>
+          <>
+            <Button
+              variant={isCatsOpen ? 'secondary' : 'outline'}
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => setIsCatsOpen((prev) => !prev)}
+              icon={<Palette className="h-3.5 w-3.5" aria-hidden="true" />}
+            >
+              {isCatsOpen ? 'Ocultar categorias' : 'Categorias'}
+            </Button>
+            <Button
+              variant={isFormOpen ? 'outline' : 'primary'}
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={() => setIsFormOpen((prev) => !prev)}
+              icon={
+                isFormOpen ? (
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                )
+              }
+            >
+              {isFormOpen ? 'Fechar' : 'Novo hábito'}
+            </Button>
+          </>
         }
       />
+
+      {isCatsOpen && (
+        <CardContent className="border-b border-[var(--border-subtle)]">
+          <RoutineCategoriesManager
+            categories={categories}
+            onUpdateCategory={updateRoutineCategory}
+            onAddCategory={addRoutineCategory}
+            onDeleteCategory={deleteRoutineCategory}
+          />
+        </CardContent>
+      )}
 
       {isFormOpen && (
         <CardContent className="border-b border-[var(--border-subtle)]">
@@ -138,7 +171,7 @@ export function DailyHabitsSection({
               <Select
                 id="dh-new-cat"
                 selectSize="sm"
-                value={category}
+                value={effectiveCategory}
                 onChange={(e) => setCategory(e.target.value as RoutineCategoryId)}
               >
                 {Object.values(categories).map((cat) => (
@@ -176,7 +209,25 @@ export function DailyHabitsSection({
         </CardContent>
       )}
 
-      <CardContent className="p-0">
+      <CardContent className={habits.length === 0 ? 'p-5' : 'p-0'}>
+        {habits.length === 0 ? (
+          <EmptyState
+            compact
+            icon={<Repeat />}
+            title="Nenhum hábito diário cadastrado"
+            description="Cadastre hábitos recorrentes de saúde, estudo ou foco para acompanhar sua constância de segunda a domingo."
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setIsFormOpen(true)}
+                icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+              >
+                Novo hábito
+              </Button>
+            }
+          />
+        ) : (
         <Table className="min-w-[720px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -265,6 +316,7 @@ export function DailyHabitsSection({
             })}
           </TableBody>
         </Table>
+        )}
       </CardContent>
     </Card>
   );

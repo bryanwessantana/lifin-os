@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { db, isDatabaseConfigured } from '@/db';
 import { subscriptions } from '@/db/schema';
+import { getBillingProvider } from '@/lib/providers/billing';
 import { requireSession } from '@/lib/server/auth';
-import { getStripeClient, isStripeConfigured } from '@/lib/server/stripe';
 
 function resolveAppOrigin(request: NextRequest): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -21,25 +21,15 @@ export async function POST(request: NextRequest) {
   const auth = await requireSession(request);
   if (!auth.ok) return auth.response;
 
-  if (!isStripeConfigured()) {
+  const billing = getBillingProvider('stripe');
+
+  if (!billing.isConfigured() || !isDatabaseConfigured()) {
     return NextResponse.json(
       {
         error: 'stripe_not_configured',
         configured: false,
         message:
           'O portal de gerenciamento Stripe ainda não está configurado neste ambiente.',
-      },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  const stripe = getStripeClient();
-  if (!stripe || !isDatabaseConfigured()) {
-    return NextResponse.json(
-      {
-        error: 'stripe_not_configured',
-        configured: false,
-        message: 'Portal Stripe indisponível neste ambiente no momento.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -66,9 +56,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const origin = resolveAppOrigin(request);
-    const portalSession = await stripe.billingPortal.sessions.create({
-      customer: customerId,
-      return_url: `${origin}/settings/plan`,
+    const portalSession = await billing.createPortalSession({
+      customerId,
+      returnUrl: `${origin}/settings/plan`,
     });
 
     return NextResponse.json(

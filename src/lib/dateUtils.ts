@@ -82,6 +82,40 @@ export function getCurrentMonthKey(
 }
 
 /**
+ * Retorna a segunda-feira (YYYY-MM-DD) da semana de uma data ISO qualquer.
+ */
+export function snapToWeekMonday(isoDate: string): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const dayOfWeek = utc.getUTCDay(); // 0=Dom, 1=Seg, ..., 6=Sab
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  utc.setUTCDate(utc.getUTCDate() + diffToMonday);
+  return utc.toISOString().slice(0, 10);
+}
+
+/**
+ * Formata o intervalo da semana (segunda a domingo) a partir de uma data ISO.
+ * Ex.: "2026-12-28" -> "Seg 28 até Dom 3" (pt-BR) ou "Mon 28 to Sun 3" (en).
+ */
+export function formatWeekRangeLabel(
+  isoDate: string,
+  language: 'pt-BR' | 'en' = 'pt-BR',
+): string {
+  const mondayIso = snapToWeekMonday(isoDate);
+  if (!isValidIsoDate(mondayIso)) return isoDate;
+  const [y, m, d] = mondayIso.split('-').map(Number);
+  const monday = new Date(Date.UTC(y, m - 1, d));
+  const sunday = new Date(Date.UTC(y, m - 1, d + 6));
+  const monDay = monday.getUTCDate();
+  const sunDay = sunday.getUTCDate();
+  if (language === 'en') {
+    return `Mon ${monDay} to Sun ${sunDay}`;
+  }
+  return `Seg ${monDay} até Dom ${sunDay}`;
+}
+
+/**
  * Retorna a segunda-feira (YYYY-MM-DD) da semana corrente no fuso informado.
  */
 export function getCurrentWeekStartDate(
@@ -89,12 +123,7 @@ export function getCurrentWeekStartDate(
   now: Date = new Date(),
 ): string {
   const today = getTodayInTimezone(timezone, now);
-  const [y, m, d] = today.split('-').map(Number);
-  const utc = new Date(Date.UTC(y, m - 1, d));
-  const dayOfWeek = utc.getUTCDay(); // 0=Dom, 1=Seg, ..., 6=Sab
-  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  utc.setUTCDate(utc.getUTCDate() + diffToMonday);
-  return utc.toISOString().slice(0, 10);
+  return snapToWeekMonday(today);
 }
 
 /**

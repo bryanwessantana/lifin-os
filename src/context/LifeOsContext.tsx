@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -41,6 +42,7 @@ import {
   getCurrentWeekStartDate,
   getTodayInTimezone,
   isValidIsoDate,
+  snapToWeekMonday,
 } from '@/lib/dateUtils';
 import { isLocalDemoAllowed } from '@/lib/demoMode';
 import {
@@ -108,14 +110,23 @@ import {
   buildRecordFromMonthTemplate,
   buildRoutineFromWeekTemplate,
   deleteCustomMonthTemplate,
+  deleteCustomWeekTemplate,
   loadCustomMonthTemplates,
   loadCustomWeekTemplates,
   renameCustomMonthTemplate,
   saveCustomMonthTemplate,
   saveCustomWeekTemplate,
+  updateCustomMonthTemplate,
+  updateCustomWeekTemplate,
   type MonthTemplate,
   type WeekTemplate,
 } from '@/lib/templates';
+import {
+  DEFAULT_PERSONAL_WORKSPACE_ID,
+  createDefaultPersonalWorkspace,
+  slugifyWorkspaceName,
+  type WorkspaceSummary,
+} from '@/lib/workspaces';
 import { finance2026Mock } from '@/mocks/finance2026';
 import { routine2026Mock } from '@/mocks/routine2026';
 import {
@@ -257,6 +268,7 @@ interface LifeOsContextValue {
       category?: IncomeCategory | ExpenseCategory;
       isFixed?: boolean;
       goalId?: string;
+      notes?: string;
     },
   ) => void;
   deleteTransaction: (kind: 'INCOME' | 'EXPENSE', id: string) => void;
@@ -268,7 +280,7 @@ interface LifeOsContextValue {
     deadlineMonth?: MonthKey;
     priority: GoalPriority;
     color?: string;
-  }) => void;
+  }) => string;
   updateGoal: (
     id: string,
     updates: {
@@ -283,6 +295,8 @@ interface LifeOsContextValue {
   addGoalMovement: (payload: NewGoalMovementPayload) => void;
   applyMonthTemplate: (templateId: string, mode?: 'merge' | 'replace') => void;
   saveCurrentMonthAsTemplate: (name: string) => void;
+  saveMonthTemplate: (template: MonthTemplate) => void;
+  updateMonthTemplate: (template: MonthTemplate) => void;
   renameMonthTemplate: (id: string, name: string) => void;
   deleteMonthTemplate: (id: string) => void;
   resetFinance: () => void;
@@ -310,6 +324,8 @@ interface LifeOsContextValue {
     id: RoutineCategoryId,
     updates: { label: string; color: string },
   ) => void;
+  addRoutineCategory: (payload: { label: string; color: string }) => RoutineCategoryId | null;
+  deleteRoutineCategory: (id: RoutineCategoryId) => void;
   togglePlanItem: (planId: string, itemId: string) => void;
   addTrainingStudyPlan: (payload: {
     title: string;
@@ -333,7 +349,7 @@ interface LifeOsContextValue {
     targetValue: number;
     unit: string;
     deadline: string;
-  }) => void;
+  }) => string;
   editPerformanceGoal: (
     goalId: string,
     updates: {
@@ -351,11 +367,35 @@ interface LifeOsContextValue {
     updates: { currentValue: number; status: GoalStatus },
   ) => void;
   toggleRoadmapMilestone: (phaseId: string, milestoneId: string) => void;
+  addRoadmapPhase: (payload: { phase: string; title: string; period: string }) => void;
+  editRoadmapPhase: (
+    phaseId: string,
+    updates: { phase: string; title: string; period: string },
+  ) => void;
+  deleteRoadmapPhase: (phaseId: string) => void;
+  addRoadmapMilestone: (
+    phaseId: string,
+    payload: { title: string; category?: RoutineCategoryId },
+  ) => void;
+  editRoadmapMilestone: (phaseId: string, milestoneId: string, title: string) => void;
+  reorderRoadmapMilestone: (
+    phaseId: string,
+    milestoneId: string,
+    direction: 'up' | 'down',
+  ) => void;
+  deleteRoadmapMilestone: (phaseId: string, milestoneId: string) => void;
+  addRoadmapSubMilestone: (phaseId: string, milestoneId: string, title: string) => void;
+  toggleRoadmapSubMilestone: (phaseId: string, milestoneId: string, subId: string) => void;
+  deleteRoadmapSubMilestone: (phaseId: string, milestoneId: string, subId: string) => void;
   applyWeekTemplate: (templateId: string) => void;
   saveCurrentWeekAsTemplate: (name: string) => void;
+  saveWeekTemplate: (template: WeekTemplate) => void;
+  updateWeekTemplate: (template: WeekTemplate) => void;
+  deleteWeekTemplate: (id: string) => void;
   resetRoutine: () => void;
 
   // Preferences & Account actions
+  isSessionChecked: boolean;
   isHydrated: boolean;
   isCloudSession: boolean;
   isSyncingCloud: boolean;
@@ -405,6 +445,20 @@ interface LifeOsContextValue {
   ) => void;
   resetIntegrations: () => void;
   resetAllLocalData: () => void;
+
+  // Multi-Workspace (Pessoal CPF vs. Business CNPJ)
+  workspaces: WorkspaceSummary[];
+  activeWorkspace: WorkspaceSummary;
+  activeWorkspaceId: string;
+  setActiveWorkspaceId: (workspaceId: string) => void;
+  isCreateWorkspaceOpen: boolean;
+  setCreateWorkspaceOpen: (open: boolean) => void;
+  createBusinessWorkspace: (input: {
+    name: string;
+    taxDocument?: string;
+    seatLimit?: number;
+  }) => Promise<{ ok: true; workspace: WorkspaceSummary } | { ok: false; message: string }>;
+  refreshWorkspaces: () => Promise<void>;
 
   // Assistant & Month Planning
   isAssistantOpen: boolean;
@@ -470,6 +524,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const [planSubscription, setPlanSubscription] = useState<PlanSubscription>(
     DEFAULT_PLAN_SUBSCRIPTION,
   );
+  const [isSessionChecked, setIsSessionChecked] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>('none');
@@ -490,6 +545,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [lastActionNotice, setLastActionNotice] = useState<string | null>(null);
+  const [remoteWorkspaces, setRemoteWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [activeWorkspaceIdState, setActiveWorkspaceIdState] = useState<string>(
+    DEFAULT_PERSONAL_WORKSPACE_ID,
+  );
+  const [isCreateWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
 
   const isCommandPaletteOpen = activeOverlay === 'command-palette';
   const isQuickAddOpen = activeOverlay === 'quick-add';
@@ -507,14 +567,20 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const cloudQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
   const persistCloud = useCallback(
     (label: string, request: () => Promise<unknown>, rollback?: () => void) => {
       if (!isCloudSession) return;
-      void request().catch((err: unknown) => {
-        if (rollback) rollback();
-        const msg = err instanceof Error ? err.message : 'Erro de comunicação com o servidor.';
-        setStorageError(`Falha ao sincronizar "${label}" no Neon: ${msg}`);
-      });
+      // Fila sequencial evita race conditions (ex.: PATCH chegando antes do POST no Neon)
+      cloudQueueRef.current = cloudQueueRef.current
+        .catch(() => undefined)
+        .then(() => request())
+        .catch((err: unknown) => {
+          if (rollback) rollback();
+          const msg = err instanceof Error ? err.message : 'Erro de comunicação com o servidor.';
+          setStorageError(`Falha ao sincronizar "${label}" no Neon: ${msg}`);
+        });
     },
     [isCloudSession],
   );
@@ -613,6 +679,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         setSelectedMonthKeyState(currentMonth);
         setWeekStartDateState(currentWeek);
 
+        // Libera o AuthGuard imediatamente assim que a sessão é confirmada;
+        // cada rota exibe seus skeletons locais enquanto o bootstrap completa em paralelo.
+        if (!cancelled) setIsSessionChecked(true);
+
         await hydrateFromCloud();
         if (!cancelled) setIsHydrated(true);
         return;
@@ -636,7 +706,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         } catch {
           // ignore
         }
-        if (!cancelled) setIsHydrated(true);
+        if (!cancelled) {
+          setIsSessionChecked(true);
+          setIsHydrated(true);
+        }
         return;
       }
 
@@ -665,7 +738,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         // ignore
       }
 
-      if (!cancelled) setIsHydrated(true);
+      if (!cancelled) {
+        setIsSessionChecked(true);
+        setIsHydrated(true);
+      }
     })();
     return () => {
       cancelled = true;
@@ -866,9 +942,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const setWeekStartDate = (date: string) => {
-    if (date !== weekStartDate) {
+    const normalizedMonday = snapToWeekMonday(date);
+    if (normalizedMonday !== weekStartDate) {
       setRoutineData((prev) => {
-        const next = switchRoutineWeek(prev, weekStartDate, date, {
+        const next = switchRoutineWeek(prev, weekStartDate, normalizedMonday, {
           rollover: false,
         });
         if (!isCloudSession) {
@@ -877,9 +954,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
-    setWeekStartDateState(date);
+    setWeekStartDateState(normalizedMonday);
     if (!isCloudSession) {
-      reportWrite(saveUiDates({ selectedMonthKey, weekStartDate: date }, activeNamespace));
+      reportWrite(
+        saveUiDates({ selectedMonthKey, weekStartDate: normalizedMonday }, activeNamespace),
+      );
     }
   };
 
@@ -1055,6 +1134,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           paymentMethod: payload.paymentMethod,
           status: payload.status,
           isPlanned: payload.isPlanned,
+          ...(payload.notes ? { notes: payload.notes } : {}),
         };
         return {
           ...withMonth,
@@ -1082,6 +1162,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         isFixed: payload.isFixed,
         goalId: linkedGoalId,
         goalMovementId: linkedMovId,
+        ...(payload.notes ? { notes: payload.notes } : {}),
       };
 
       const nextGoals = syncGoalsWithExpense(withMonth.goals, item);
@@ -1118,6 +1199,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             isFixed: payload.kind === 'EXPENSE' ? payload.isFixed : false,
             goalId: linkedGoalId ?? null,
             goalMovementId: linkedMovId ?? null,
+            notes: payload.notes ?? null,
           }),
         () => setFinanceData(prevSnapshot),
       );
@@ -1229,6 +1311,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       category?: IncomeCategory | ExpenseCategory;
       isFixed?: boolean;
       goalId?: string;
+      notes?: string;
     },
   ) => {
     const prevSnapshot = financeData;
@@ -1259,6 +1342,9 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                         updates.category !== undefined
                           ? (updates.category as IncomeCategory)
                           : inc.category,
+                      ...(updates.notes !== undefined
+                        ? { notes: updates.notes || undefined }
+                        : {}),
                     }
                   : inc,
               ),
@@ -1294,6 +1380,9 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           isPlanned: updates.isPlanned,
           goalId: nextGoalId,
           goalMovementId: nextMovId,
+          ...(updates.notes !== undefined
+            ? { notes: updates.notes || undefined }
+            : {}),
         };
         updatedExpense = nextExp;
         return nextExp;
@@ -1332,6 +1421,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             ...(updates.category !== undefined ? { category: updates.category } : {}),
             ...(updates.isFixed !== undefined ? { isFixed: updates.isFixed } : {}),
             ...(updates.goalId !== undefined ? { goalId: updates.goalId || null } : {}),
+            ...(updates.notes !== undefined ? { notes: updates.notes || null } : {}),
           }),
         () => setFinanceData(prevSnapshot),
       );
@@ -1427,6 +1517,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         () => setFinanceData(prevSnapshot),
       );
     }
+    return id;
   };
 
   const updateGoal = (
@@ -1637,6 +1728,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     };
     setCustomMonthTemplates(saveCustomMonthTemplate(newTpl));
     setLastActionNotice(`Template "${newTpl.name}" salvo.`);
+  };
+
+  const saveMonthTemplate = (template: MonthTemplate) => {
+    setCustomMonthTemplates(saveCustomMonthTemplate(template));
+    setLastActionNotice(`Template "${template.name}" criado.`);
+  };
+
+  const updateMonthTemplate = (template: MonthTemplate) => {
+    setCustomMonthTemplates(updateCustomMonthTemplate(template));
+    setLastActionNotice(`Template "${template.name}" atualizado.`);
   };
 
   const renameMonthTemplate = (id: string, name: string) => {
@@ -2053,11 +2154,88 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const addRoutineCategory = (payload: {
+    label: string;
+    color: string;
+  }): RoutineCategoryId | null => {
+    const trimmed = payload.label.trim();
+    if (!trimmed) return null;
+    const prevSnapshot = routineData;
+    const slug = trimmed
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
+    const baseId = slug || 'CUSTOM';
+    let id: RoutineCategoryId = baseId;
+    let suffix = 2;
+    while (id in routineData.categories) {
+      id = `${baseId}_${suffix}`;
+      suffix += 1;
+    }
+
+    const nextCategories = {
+      ...routineData.categories,
+      [id]: {
+        id,
+        label: trimmed,
+        color: payload.color || '#0891b2',
+        bgClass: 'bg-cyan-100',
+        textClass: 'text-cyan-800',
+      },
+    };
+    mutateRoutine('Criar categoria da rotina', (prev) => ({
+      ...prev,
+      categories: nextCategories,
+    }));
+
+    if (isCloudSession) {
+      persistCloud(
+        'Criar categoria da rotina',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            routineCategories: nextCategories,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+    return id;
+  };
+
+  const deleteRoutineCategory = (id: RoutineCategoryId) => {
+    const keys = Object.keys(routineData.categories);
+    if (keys.length <= 1 || !(id in routineData.categories)) return;
+    const prevSnapshot = routineData;
+    const nextCategories = { ...routineData.categories };
+    delete nextCategories[id];
+
+    mutateRoutine('Remover categoria da rotina', (prev) => ({
+      ...prev,
+      categories: nextCategories,
+    }));
+
+    if (isCloudSession) {
+      persistCloud(
+        'Remover categoria da rotina',
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            routineCategories: nextCategories,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+  };
+
   const togglePlanItem = (planId: string, itemId: string) => {
     const prevSnapshot = routineData;
     const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
-    const targetItem = targetPlan?.items.find((i) => i.id === itemId);
+    const targetIndex = targetPlan?.items.findIndex((i) => i.id === itemId) ?? -1;
+    const targetItem = targetIndex >= 0 ? targetPlan?.items[targetIndex] : undefined;
     const nextCompleted = targetItem ? !targetItem.completed : true;
+    const effectiveId =
+      isCloudSession && !isUuidString(itemId) ? makeCloudUuid() : itemId;
 
     mutateRoutine('Alternar item do plano', (prev) => ({
       ...prev,
@@ -2067,7 +2245,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
               ...plan,
               items: plan.items.map((item) =>
                 item.id === itemId
-                  ? { ...item, completed: nextCompleted }
+                  ? { ...item, id: effectiveId, completed: nextCompleted }
                   : item,
               ),
             }
@@ -2075,12 +2253,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       ),
     }));
 
-    if (isCloudSession && targetPlan && isUuidString(itemId)) {
+    if (isCloudSession && targetPlan && targetItem) {
       const endpoint =
         targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
       persistCloud(
         'Alternar item do plano',
-        () => syncApiRequest(endpoint, 'PATCH', { id: itemId, completed: nextCompleted }),
+        () =>
+          syncApiRequest(endpoint, 'PATCH', {
+            id: effectiveId,
+            completed: nextCompleted,
+            planTitle: targetPlan.title,
+            ...(targetPlan.type !== 'ESTUDO' ? { planType: targetPlan.type } : {}),
+            scheduleDays: targetPlan.scheduleDays,
+            durationMinutes: targetPlan.durationMinutes,
+            focus: targetPlan.focus,
+            name: targetItem.name,
+            details: targetItem.details,
+            sortOrder: Math.max(0, targetIndex),
+          }),
         () => setRoutineData(prevSnapshot),
       );
     }
@@ -2203,6 +2393,13 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   ) => {
     const prevSnapshot = routineData;
     const targetPlan = routineData.trainingAndStudyPlans.find((p) => p.id === planId);
+    const targetIndex = targetPlan?.items.findIndex((i) => i.id === itemId) ?? -1;
+    const targetItem = targetIndex >= 0 ? targetPlan?.items[targetIndex] : undefined;
+    const effectiveId =
+      isCloudSession && !isUuidString(itemId) ? makeCloudUuid() : itemId;
+    const nextName = updates.name.trim() || targetItem?.name || '';
+    const nextDetails = updates.details.trim();
+
     mutateRoutine('Editar item do plano', (prev) => ({
       ...prev,
       trainingAndStudyPlans: prev.trainingAndStudyPlans.map((plan) =>
@@ -2213,8 +2410,9 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                 item.id === itemId
                   ? {
                       ...item,
-                      name: updates.name.trim() || item.name,
-                      details: updates.details.trim(),
+                      id: effectiveId,
+                      name: nextName || item.name,
+                      details: nextDetails,
                     }
                   : item,
               ),
@@ -2223,16 +2421,23 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       ),
     }));
 
-    if (isCloudSession && targetPlan && isUuidString(itemId)) {
+    if (isCloudSession && targetPlan && targetItem) {
       const endpoint =
         targetPlan.type === 'ESTUDO' ? '/api/data/study-items' : '/api/data/training-items';
       persistCloud(
         'Editar item do plano',
         () =>
           syncApiRequest(endpoint, 'PATCH', {
-            id: itemId,
-            name: updates.name.trim(),
-            details: updates.details.trim(),
+            id: effectiveId,
+            name: nextName,
+            details: nextDetails,
+            planTitle: targetPlan.title,
+            ...(targetPlan.type !== 'ESTUDO' ? { planType: targetPlan.type } : {}),
+            scheduleDays: targetPlan.scheduleDays,
+            durationMinutes: targetPlan.durationMinutes,
+            focus: targetPlan.focus,
+            completed: Boolean(targetItem.completed),
+            sortOrder: Math.max(0, targetIndex),
           }),
         () => setRoutineData(prevSnapshot),
       );
@@ -2298,6 +2503,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         () => setRoutineData(prevSnapshot),
       );
     }
+    return id;
   };
 
   const editPerformanceGoal = (
@@ -2413,30 +2619,225 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const toggleRoadmapMilestone = (phaseId: string, milestoneId: string) => {
+  const syncRoadmap = (label: string, nextRoadmap: typeof routineData.roadmap) => {
     const prevSnapshot = routineData;
-    const nextRoadmap = routineData.roadmap.map((phase) =>
-      phase.id === phaseId
-        ? {
-            ...phase,
-            milestones: phase.milestones.map((ms) =>
-              ms.id === milestoneId ? { ...ms, completed: !ms.completed } : ms,
-            ),
-          }
-        : phase,
-    );
-    mutateRoutine('Alternar marco do roadmap', (prev) => ({
+    mutateRoutine(label, (prev) => ({
       ...prev,
       roadmap: nextRoadmap,
     }));
 
     if (isCloudSession) {
       persistCloud(
-        'Alternar marco do roadmap',
+        label,
         () => syncApiRequest('/api/data/preferences', 'PATCH', { roadmap: nextRoadmap }),
         () => setRoutineData(prevSnapshot),
       );
     }
+  };
+
+  const toggleRoadmapMilestone = (phaseId: string, milestoneId: string) => {
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) => {
+              if (ms.id !== milestoneId) return ms;
+              const subs = ms.subMilestones ?? [];
+              if (subs.length > 0) {
+                const nextAllDone = !subs.every((s) => s.completed);
+                return {
+                  ...ms,
+                  completed: nextAllDone,
+                  subMilestones: subs.map((s) => ({ ...s, completed: nextAllDone })),
+                };
+              }
+              return { ...ms, completed: !ms.completed };
+            }),
+          }
+        : phase,
+    );
+    syncRoadmap('Alternar marco do roadmap', nextRoadmap);
+  };
+
+  const addRoadmapPhase = (payload: { phase: string; title: string; period: string }) => {
+    const title = payload.title.trim();
+    if (!title) return;
+    const nextRoadmap = [
+      ...routineData.roadmap,
+      {
+        id: `phase-${Date.now()}`,
+        phase: payload.phase.trim() || `Etapa ${routineData.roadmap.length + 1}`,
+        title,
+        period: payload.period.trim() || 'Em aberto',
+        milestones: [],
+      },
+    ];
+    syncRoadmap('Adicionar etapa no roadmap', nextRoadmap);
+  };
+
+  const editRoadmapPhase = (
+    phaseId: string,
+    updates: { phase: string; title: string; period: string },
+  ) => {
+    const title = updates.title.trim();
+    if (!title) return;
+    const nextRoadmap = routineData.roadmap.map((p) =>
+      p.id === phaseId
+        ? {
+            ...p,
+            phase: updates.phase.trim() || p.phase,
+            title,
+            period: updates.period.trim() || p.period,
+          }
+        : p,
+    );
+    syncRoadmap('Editar etapa do roadmap', nextRoadmap);
+  };
+
+  const deleteRoadmapPhase = (phaseId: string) => {
+    const nextRoadmap = routineData.roadmap.filter((p) => p.id !== phaseId);
+    syncRoadmap('Excluir etapa do roadmap', nextRoadmap);
+  };
+
+  const addRoadmapMilestone = (
+    phaseId: string,
+    payload: { title: string; category?: RoutineCategoryId },
+  ) => {
+    const title = payload.title.trim();
+    if (!title) return;
+    const firstCat = (Object.keys(routineData.categories)[0] ?? 'PLANEJAMENTO') as RoutineCategoryId;
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: [
+              ...phase.milestones,
+              {
+                id: `ms-${Date.now()}`,
+                title,
+                completed: false,
+                category: payload.category ?? firstCat,
+                subMilestones: [],
+              },
+            ],
+          }
+        : phase,
+    );
+    syncRoadmap('Adicionar marco no roadmap', nextRoadmap);
+  };
+
+  const editRoadmapMilestone = (phaseId: string, milestoneId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) =>
+              ms.id === milestoneId ? { ...ms, title: trimmed } : ms,
+            ),
+          }
+        : phase,
+    );
+    syncRoadmap('Editar marco do roadmap', nextRoadmap);
+  };
+
+  const reorderRoadmapMilestone = (
+    phaseId: string,
+    milestoneId: string,
+    direction: 'up' | 'down',
+  ) => {
+    const nextRoadmap = routineData.roadmap.map((phase) => {
+      if (phase.id !== phaseId) return phase;
+      const idx = phase.milestones.findIndex((m) => m.id === milestoneId);
+      if (idx < 0) return phase;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= phase.milestones.length) return phase;
+      const copy = [...phase.milestones];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, moved);
+      return { ...phase, milestones: copy };
+    });
+    syncRoadmap('Reordenar marcos do roadmap', nextRoadmap);
+  };
+
+  const deleteRoadmapMilestone = (phaseId: string, milestoneId: string) => {
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.filter((ms) => ms.id !== milestoneId),
+          }
+        : phase,
+    );
+    syncRoadmap('Remover marco do roadmap', nextRoadmap);
+  };
+
+  const addRoadmapSubMilestone = (phaseId: string, milestoneId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) => {
+              if (ms.id !== milestoneId) return ms;
+              const nextSubs = [
+                ...(ms.subMilestones ?? []),
+                { id: `sub-${Date.now()}`, title: trimmed, completed: false },
+              ];
+              return {
+                ...ms,
+                subMilestones: nextSubs,
+                completed: nextSubs.every((s) => s.completed),
+              };
+            }),
+          }
+        : phase,
+    );
+    syncRoadmap('Adicionar submarco no roadmap', nextRoadmap);
+  };
+
+  const toggleRoadmapSubMilestone = (phaseId: string, milestoneId: string, subId: string) => {
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) => {
+              if (ms.id !== milestoneId) return ms;
+              const nextSubs = (ms.subMilestones ?? []).map((sub) =>
+                sub.id === subId ? { ...sub, completed: !sub.completed } : sub,
+              );
+              return {
+                ...ms,
+                subMilestones: nextSubs,
+                completed: nextSubs.length > 0 ? nextSubs.every((s) => s.completed) : ms.completed,
+              };
+            }),
+          }
+        : phase,
+    );
+    syncRoadmap('Alternar submarco do roadmap', nextRoadmap);
+  };
+
+  const deleteRoadmapSubMilestone = (phaseId: string, milestoneId: string, subId: string) => {
+    const nextRoadmap = routineData.roadmap.map((phase) =>
+      phase.id === phaseId
+        ? {
+            ...phase,
+            milestones: phase.milestones.map((ms) => {
+              if (ms.id !== milestoneId) return ms;
+              const nextSubs = (ms.subMilestones ?? []).filter((sub) => sub.id !== subId);
+              return {
+                ...ms,
+                subMilestones: nextSubs,
+                completed: nextSubs.length > 0 ? nextSubs.every((s) => s.completed) : ms.completed,
+              };
+            }),
+          }
+        : phase,
+    );
+    syncRoadmap('Remover submarco do roadmap', nextRoadmap);
   };
 
   const applyWeekTemplate = (templateId: string) => {
@@ -2465,6 +2866,22 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       })),
     };
     setCustomWeekTemplates(saveCustomWeekTemplate(newTpl));
+    setLastActionNotice(`Template "${newTpl.name}" salvo.`);
+  };
+
+  const saveWeekTemplate = (template: WeekTemplate) => {
+    setCustomWeekTemplates(saveCustomWeekTemplate(template));
+    setLastActionNotice(`Template "${template.name}" criado.`);
+  };
+
+  const updateWeekTemplate = (template: WeekTemplate) => {
+    setCustomWeekTemplates(updateCustomWeekTemplate(template));
+    setLastActionNotice(`Template "${template.name}" atualizado.`);
+  };
+
+  const deleteWeekTemplate = (id: string) => {
+    setCustomWeekTemplates(deleteCustomWeekTemplate(id));
+    setLastActionNotice('Template de semana excluído.');
   };
 
   const resetRoutine = () => {
@@ -2597,6 +3014,166 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
     setPerformancePrefs(resetPerformancePrefs(activeNamespace));
   };
+
+  // --- Multi-Workspace (Pessoal CPF vs. Business CNPJ) ---
+
+  const defaultPersonalWs = createDefaultPersonalWorkspace(accountProfile.displayName);
+
+  const workspaces: WorkspaceSummary[] = (() => {
+    const hasPersonal = remoteWorkspaces.some((w) => w.type === 'personal');
+    if (remoteWorkspaces.length === 0) return [defaultPersonalWs];
+    return hasPersonal ? remoteWorkspaces : [defaultPersonalWs, ...remoteWorkspaces];
+  })();
+
+  const activeWorkspace: WorkspaceSummary =
+    workspaces.find((w) => w.id === activeWorkspaceIdState) ?? workspaces[0];
+
+  const activeWorkspaceId = activeWorkspace.id;
+
+  const setActiveWorkspaceId = useCallback(
+    (workspaceId: string) => {
+      setActiveWorkspaceIdState(workspaceId);
+      try {
+        window.localStorage.setItem(
+          `lifin-os:active-workspace:v1:${activeNamespace}`,
+          workspaceId,
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [activeNamespace],
+  );
+
+  const refreshWorkspaces = useCallback(async () => {
+    if (!isCloudSession) {
+      try {
+        const raw = window.localStorage.getItem(
+          `lifin-os:local-workspaces:v1:${activeNamespace}`,
+        );
+        const parsed = raw ? (JSON.parse(raw) as WorkspaceSummary[]) : [];
+        if (Array.isArray(parsed)) {
+          setRemoteWorkspaces(parsed);
+        }
+      } catch {
+        setRemoteWorkspaces([]);
+      }
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/workspaces', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const payload = (await res.json().catch(() => null)) as {
+        workspaces?: WorkspaceSummary[];
+      } | null;
+      if (Array.isArray(payload?.workspaces)) {
+        setRemoteWorkspaces(payload.workspaces);
+      }
+    } catch {
+      // mantém estado atual em caso de falha transitória
+    }
+  }, [activeNamespace, isCloudSession]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      try {
+        const savedId = window.localStorage.getItem(
+          `lifin-os:active-workspace:v1:${activeNamespace}`,
+        );
+        if (savedId) setActiveWorkspaceIdState(savedId);
+      } catch {
+        // ignore
+      }
+      await refreshWorkspaces();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNamespace, isHydrated, refreshWorkspaces]);
+
+  const createBusinessWorkspace = useCallback(
+    async (input: {
+      name: string;
+      taxDocument?: string;
+      seatLimit?: number;
+    }): Promise<
+      { ok: true; workspace: WorkspaceSummary } | { ok: false; message: string }
+    > => {
+      const cleanName = input.name.trim();
+      if (cleanName.length < 2) {
+        return { ok: false, message: 'Informe um nome de empresa válido.' };
+      }
+
+      if (isCloudSession) {
+        try {
+          const res = await fetch('/api/workspaces', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: cleanName,
+              taxDocument: input.taxDocument?.trim() || undefined,
+              seatLimit: input.seatLimit ?? 10,
+            }),
+          });
+          const payload = (await res.json().catch(() => null)) as {
+            workspace?: WorkspaceSummary;
+            message?: string;
+          } | null;
+          if (!res.ok || !payload?.workspace) {
+            return {
+              ok: false,
+              message: payload?.message || 'Não foi possível criar o workspace Business.',
+            };
+          }
+          const created = payload.workspace;
+          setRemoteWorkspaces((prev) => [...prev, created]);
+          setActiveWorkspaceId(created.id);
+          setLastActionNotice(`Workspace Business "${created.name}" criado.`);
+          return { ok: true, workspace: created };
+        } catch {
+          return { ok: false, message: 'Falha de conexão ao criar o workspace.' };
+        }
+      }
+
+      const localWs: WorkspaceSummary = {
+        id: `ws-biz-${Date.now().toString(36)}`,
+        name: cleanName,
+        slug: slugifyWorkspaceName(cleanName, Date.now().toString(36).slice(-4)),
+        type: 'business',
+        taxDocument: input.taxDocument?.replace(/\D/g, '') || null,
+        currency: 'BRL',
+        seatLimit: input.seatLimit ?? 10,
+        role: 'owner',
+        memberCount: 1,
+        createdAt: new Date().toISOString(),
+      };
+      setRemoteWorkspaces((prev) => {
+        const next = [...prev, localWs];
+        try {
+          window.localStorage.setItem(
+            `lifin-os:local-workspaces:v1:${activeNamespace}`,
+            JSON.stringify(next),
+          );
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      setActiveWorkspaceId(localWs.id);
+      setLastActionNotice(`Workspace Business "${localWs.name}" criado.`);
+      return { ok: true, workspace: localWs };
+    },
+    [activeNamespace, isCloudSession, setActiveWorkspaceId],
+  );
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
@@ -3078,6 +3655,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         addGoalMovement,
         applyMonthTemplate,
         saveCurrentMonthAsTemplate,
+        saveMonthTemplate,
+        updateMonthTemplate,
         renameMonthTemplate,
         deleteMonthTemplate,
         resetFinance,
@@ -3094,6 +3673,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         saveScheduleBlock,
         deleteScheduleBlock,
         updateRoutineCategory,
+        addRoutineCategory,
+        deleteRoutineCategory,
         togglePlanItem,
         addTrainingStudyPlan,
         deleteTrainingStudyPlan,
@@ -3106,8 +3687,21 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         updateScheduleHours,
         updatePerformanceGoal,
         toggleRoadmapMilestone,
+        addRoadmapPhase,
+        editRoadmapPhase,
+        deleteRoadmapPhase,
+        addRoadmapMilestone,
+        editRoadmapMilestone,
+        reorderRoadmapMilestone,
+        deleteRoadmapMilestone,
+        addRoadmapSubMilestone,
+        toggleRoadmapSubMilestone,
+        deleteRoadmapSubMilestone,
         applyWeekTemplate,
         saveCurrentWeekAsTemplate,
+        saveWeekTemplate,
+        updateWeekTemplate,
+        deleteWeekTemplate,
         resetRoutine,
 
         toggleDashboardWidget,
@@ -3116,10 +3710,19 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         resetDashboard,
         updatePerformancePrefs,
         resetPerformance,
+        isSessionChecked,
         isHydrated,
         isCloudSession,
         isSyncingCloud,
         reloadFromCloud: hydrateFromCloud,
+        workspaces,
+        activeWorkspace,
+        activeWorkspaceId,
+        setActiveWorkspaceId,
+        isCreateWorkspaceOpen,
+        setCreateWorkspaceOpen,
+        createBusinessWorkspace,
+        refreshWorkspaces,
         accountProfile,
         authSession,
         activeNamespace,

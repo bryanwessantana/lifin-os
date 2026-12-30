@@ -1,4 +1,21 @@
+import type { GoalCdbConfig } from '@/lib/cdbYield';
+import type { PaymentMethod } from './finance';
+
 export type BudgetRulePreset = '50-30-20' | '60-20-20' | '70-20-10' | 'custom';
+
+export interface CustomPaymentMethod {
+  id: string;
+  name: string;
+  /** Categoria base compatível com o enum do banco e relatórios. */
+  category: PaymentMethod;
+}
+
+export interface CustomFinanceCategory {
+  id: string;
+  name: string;
+  kind: 'EXPENSE' | 'INCOME';
+  color: string;
+}
 
 export interface PerformancePreferences {
   /** Meta de constância semanal da rotina (10–100%). */
@@ -25,6 +42,20 @@ export interface PerformancePreferences {
   dueAlertDays?: number;
   /** Dia de fechamento/virada do ciclo financeiro (1–31). */
   billingCycleDay?: number;
+  /** Formas de pagamento personalizadas definidas pelo usuário em Configurações. */
+  customPaymentMethods?: CustomPaymentMethod[];
+  /** Categorias personalizadas de despesas e receitas (nome + cor). */
+  customCategories?: CustomFinanceCategory[];
+  /** IDs de templates de mês ou semana temporariamente desabilitados. */
+  disabledTemplateIds?: string[];
+  /** Indica se o usuário dispensou o checklist de onboarding em /home. */
+  onboardingDismissed?: boolean;
+  /** Configuração opcional de rendimento CDB / Caixinha por ID da meta. */
+  goalYieldConfigs?: Record<string, GoalCdbConfig>;
+  /** Áreas personalizadas criadas pelo usuário em Metas de Performance. */
+  customPerformanceAreas?: string[];
+  /** Rótulo de área personalizada vinculada ao ID de cada Meta de Performance. */
+  performanceGoalAreaLabels?: Record<string, string>;
 }
 
 export const DEFAULT_PERFORMANCE_PREFS: PerformancePreferences = {
@@ -40,4 +71,11 @@ export const DEFAULT_PERFORMANCE_PREFS: PerformancePreferences = {
   budgetGoalsPercent: 20,
   dueAlertDays: 3,
   billingCycleDay: 1,
+  customPaymentMethods: [],
+  customCategories: [],
+  disabledTemplateIds: [],
+  onboardingDismissed: false,
+  goalYieldConfigs: {},
+  customPerformanceAreas: [],
+  performanceGoalAreaLabels: {},
 };

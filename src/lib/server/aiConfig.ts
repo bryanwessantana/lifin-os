@@ -1,15 +1,21 @@
 import { parseAssistantActions } from '@/lib/assistantActions';
 import {
   getCachedModelSnapshot,
+  getModelCacheEntry,
   invalidateModelCache,
+  promoteFallbackVisionModelInCache,
   resolveActiveModel,
+  resolveVisionModel,
 } from '@/lib/server/aiModelRegistry';
 import {
   AiProviderError,
   detectProviderFromApiKey,
   getAiProviderAdapter,
   isAiProvider,
+  resolveVisionFallbackProviders,
   type AiProvider,
+  type ChatImageInput,
+  type ChatJsonResult,
   type VerifyKeyResult,
 } from '@/lib/server/aiProviders';
 
@@ -37,6 +43,10 @@ export interface SafeAiConfigDto {
   managedConfigured: boolean;
   managedProvider: AiProvider | null;
   managedDefaultModel: string;
+  /** Indica se o provedor ativo ou algum fallback configurado possui suporte real a visão. */
+  supportsVision: boolean;
+  /** Nome amigável do provedor responsável pela leitura de imagens, quando disponível. */
+  visionProviderLabel: string | null;
   updatedAt: string | null;
 }
 
@@ -272,6 +282,60 @@ export function validateAiConfigPost(body: unknown): ValidateAiConfigResult {
 }
 
 /**
+ * Determina se há suporte real a visão (leitura de imagens/comprovantes) no provedor ativo
+ * ou em algum provedor de fallback configurado (Google Gemini → OpenRouter → Anthropic Claude).
+ */
+export function resolveVisionCapabilityStatus(params: {
+  activeProvider: AiProvider;
+  activeConfigured: boolean;
+  env?: Record<string, string | undefined>;
+}): { supportsVision: boolean; visionProviderLabel: string | null } {
+  const env = params.env ?? process.env;
+
+  if (params.activeConfigured) {
+    if (
+      params.activeProvider === 'gemini' ||
+      params.activeProvider === 'anthropic' ||
+      params.activeProvider === 'openrouter'
+    ) {
+      return {
+        supportsVision: true,
+        visionProviderLabel: getAiProviderAdapter(params.activeProvider).label,
+      };
+    }
+
+    // Para Groq: só considera visão ativa se houver GROQ_VISION_MODEL ou modelo de visão real no cache de /models
+    if (params.activeProvider === 'groq') {
+      const explicitGroqVision = env.GROQ_VISION_MODEL?.trim();
+      const cached = getModelCacheEntry('groq');
+      if (
+        Boolean(explicitGroqVision) ||
+        (cached !== null && cached.rankedVisionModelIds.length > 0)
+      ) {
+        return {
+          supportsVision: true,
+          visionProviderLabel: getAiProviderAdapter('groq').label,
+        };
+      }
+    }
+  }
+
+  // Verifica provedores de fallback com visão (Gemini → OpenRouter → Anthropic Claude)
+  const fallbacks = resolveVisionFallbackProviders({
+    excludeProviders: params.activeConfigured ? [params.activeProvider] : [],
+    env,
+  });
+  if (fallbacks.length > 0) {
+    return {
+      supportsVision: true,
+      visionProviderLabel: getAiProviderAdapter(fallbacks[0].provider).label,
+    };
+  }
+
+  return { supportsVision: false, visionProviderLabel: null };
+}
+
+/**
  * Serializa a resposta de `GET / POST / DELETE /api/integrations/ai`
  * usando whitelist estrita (garante que nenhuma chave ou segredo vaze).
  */
@@ -287,6 +351,8 @@ export function serializeAiConfigResponse(input: {
   managedConfigured?: boolean;
   managedProvider?: AiProvider | null;
   managedDefaultModel?: string;
+  supportsVision?: boolean;
+  visionProviderLabel?: string | null;
   updatedAt?: Date | string | null;
   // Campos sensíveis deliberadamente ignorados caso um objeto de banco seja passado:
   apiKey?: string;
@@ -308,6 +374,17 @@ export function serializeAiConfigResponse(input: {
       : managedConfigured
         ? 'connected'
         : 'disconnected';
+
+  const visionCapability =
+    typeof input.supportsVision === 'boolean'
+      ? {
+          supportsVision: input.supportsVision,
+          visionProviderLabel: input.visionProviderLabel ?? null,
+        }
+      : resolveVisionCapabilityStatus({
+          activeProvider: input.provider,
+          activeConfigured: status === 'connected',
+        });
 
   const updatedAt =
     input.updatedAt instanceof Date
@@ -340,6 +417,8 @@ export function serializeAiConfigResponse(input: {
     managedConfigured,
     managedProvider,
     managedDefaultModel,
+    supportsVision: visionCapability.supportsVision,
+    visionProviderLabel: visionCapability.visionProviderLabel,
     updatedAt,
   };
 }
@@ -490,5 +569,216 @@ export async function requestAiSuggestions(params: {
     ...parsed,
     modelUsed: chatResult.modelUsed,
     fallbackUsed,
+  };
+}
+
+export type VisionChatWithFallbackResult =
+  | {
+      ok: true;
+      chatResult: ChatJsonResult;
+      provider: AiProvider;
+      providerLabel: string;
+      model: string;
+      fallbackUsed: boolean;
+      fallbackFromProvider: AiProvider | null;
+    }
+  | {
+      ok: false;
+      provider: AiProvider;
+      providerLabel: string;
+      model: string;
+      triedProviders: AiProvider[];
+      lastError: string;
+    };
+
+/**
+ * Executa uma chamada multimodal (com imagem) tentando primeiro o provedor ativo
+ * (se houver modelo de visão disponível) e fazendo fallback automático entre provedores
+ * configurados na ordem: Google Gemini → OpenRouter → Anthropic Claude.
+ */
+export async function executeVisionChatWithFallback(params: {
+  primaryProvider: AiProvider;
+  primaryApiKey: string;
+  primaryModelOverride?: string | null;
+  byokCandidates?: ReadonlyArray<{ provider: AiProvider; apiKey: string }>;
+  systemPrompt: string;
+  userPrompt: string;
+  image: ChatImageInput;
+  temperature?: number;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+}): Promise<VisionChatWithFallbackResult> {
+  const temperature = params.temperature ?? 0.25;
+  const fallbackProviders = resolveVisionFallbackProviders({
+    excludeProviders: [params.primaryProvider],
+    byokCandidates: params.byokCandidates,
+    env: params.env,
+  });
+
+  const triedProviders: AiProvider[] = [];
+  let lastErrorMessage = 'Nenhum modelo de visão disponível nos provedores configurados.';
+  let lastModelAttempted = '';
+
+  const trySingleProvider = async (
+    provider: AiProvider,
+    apiKey: string,
+    preferredModel: string | null,
+    isFallbackProvider: boolean,
+  ): Promise<
+    | {
+        ok: true;
+        chatResult: ChatJsonResult;
+        model: string;
+        fallbackWithinProvider: boolean;
+      }
+    | { ok: false; error: string; model: string }
+  > => {
+    const adapter = getAiProviderAdapter(provider);
+    const resolved = await resolveVisionModel({
+      provider,
+      apiKey,
+      preferredModel,
+      envVisionModel:
+        provider === 'groq'
+          ? ((params.env ?? process.env).GROQ_VISION_MODEL?.trim() ?? '')
+          : undefined,
+      fetchImpl: params.fetchImpl,
+    });
+
+    // Otimização: se o provedor primário (ex.: Groq) consultou `/models` e retornou
+    // 0 modelos de visão, e já existe provedor alternativo configurado (ex.: Gemini),
+    // evita o 404 previsível e aciona diretamente o fallback de visão.
+    const cachedAfterResolve = getModelCacheEntry(provider);
+    const primaryConfirmedNoVision =
+      !isFallbackProvider &&
+      resolved.source === 'fallback' &&
+      cachedAfterResolve !== null &&
+      cachedAfterResolve.rankedVisionModelIds.length === 0 &&
+      fallbackProviders.length > 0;
+
+    if (primaryConfirmedNoVision) {
+      return {
+        ok: false,
+        model: resolved.model,
+        error: `${adapter.label} não possui modelos de visão ativos nesta conta.`,
+      };
+    }
+
+    const triedModels = new Set<string>([resolved.model]);
+    let currentModel = resolved.model;
+    let fallbackWithinProvider = false;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await adapter.chatJson({
+          apiKey,
+          model: currentModel,
+          systemPrompt: params.systemPrompt,
+          userPrompt: params.userPrompt,
+          image: params.image,
+          temperature,
+          fetchImpl: params.fetchImpl,
+        });
+        if (attempt > 0) {
+          promoteFallbackVisionModelInCache(provider, resolved.model, res.modelUsed || currentModel);
+        }
+        return {
+          ok: true,
+          chatResult: res,
+          model: res.modelUsed || currentModel,
+          fallbackWithinProvider,
+        };
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Erro ao consultar modelo de visão.';
+        if (
+          err instanceof AiProviderError &&
+          (err.isModelNotFound || err.isVisionUnsupported)
+        ) {
+          if (attempt === 0) {
+            invalidateModelCache(provider);
+          }
+          const nextResolved = await resolveVisionModel({
+            provider,
+            apiKey,
+            preferredModel: null,
+            envVisionModel:
+              provider === 'groq'
+                ? ((params.env ?? process.env).GROQ_VISION_MODEL?.trim() ?? '')
+                : undefined,
+            forceRefresh: attempt === 0,
+            excludeModels: Array.from(triedModels),
+            fetchImpl: params.fetchImpl,
+          });
+          if (!nextResolved.model || triedModels.has(nextResolved.model)) {
+            return { ok: false, error: errMsg, model: currentModel };
+          }
+          triedModels.add(nextResolved.model);
+          currentModel = nextResolved.model;
+          fallbackWithinProvider = true;
+          continue;
+        }
+        return { ok: false, error: errMsg, model: currentModel };
+      }
+    }
+
+    return { ok: false, error: lastErrorMessage, model: currentModel };
+  };
+
+  // 1. Tenta o provedor primário
+  triedProviders.push(params.primaryProvider);
+  const primaryAttempt = await trySingleProvider(
+    params.primaryProvider,
+    params.primaryApiKey,
+    params.primaryModelOverride ?? null,
+    false,
+  );
+  if (primaryAttempt.ok) {
+    const adapter = getAiProviderAdapter(params.primaryProvider);
+    return {
+      ok: true,
+      chatResult: primaryAttempt.chatResult,
+      provider: params.primaryProvider,
+      providerLabel: adapter.label,
+      model: primaryAttempt.model,
+      fallbackUsed: primaryAttempt.fallbackWithinProvider,
+      fallbackFromProvider: null,
+    };
+  }
+  lastErrorMessage = primaryAttempt.error;
+  lastModelAttempted = primaryAttempt.model;
+
+  // 2. Fallback automático entre provedores com visão: Gemini → OpenRouter → Anthropic Claude
+  for (const candidate of fallbackProviders) {
+    triedProviders.push(candidate.provider);
+    const fbAttempt = await trySingleProvider(
+      candidate.provider,
+      candidate.apiKey,
+      null,
+      true,
+    );
+    if (fbAttempt.ok) {
+      const fbAdapter = getAiProviderAdapter(candidate.provider);
+      return {
+        ok: true,
+        chatResult: fbAttempt.chatResult,
+        provider: candidate.provider,
+        providerLabel: fbAdapter.label,
+        model: fbAttempt.model,
+        fallbackUsed: true,
+        fallbackFromProvider: params.primaryProvider,
+      };
+    }
+    lastErrorMessage = fbAttempt.error;
+    lastModelAttempted = fbAttempt.model;
+  }
+
+  const primaryAdapter = getAiProviderAdapter(params.primaryProvider);
+  return {
+    ok: false,
+    provider: params.primaryProvider,
+    providerLabel: primaryAdapter.label,
+    model: lastModelAttempted,
+    triedProviders,
+    lastError: lastErrorMessage,
   };
 }

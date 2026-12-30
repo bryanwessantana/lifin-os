@@ -28,17 +28,21 @@ import {
 } from '@/lib/assistantChat';
 import { DEFAULT_TIMEZONE, getCurrentMonthKey, getTodayInTimezone } from '@/lib/dateUtils';
 import { isLocalDemoAllowed } from '@/lib/demoMode';
-import { resolveManagedServerConfig, type AiProvider } from '@/lib/server/aiConfig';
+import {
+  executeVisionChatWithFallback,
+  resolveManagedServerConfig,
+  type AiProvider,
+} from '@/lib/server/aiConfig';
 import {
   invalidateModelCache,
   promoteFallbackModelInCache,
   resolveActiveModel,
-  resolveVisionModel,
 } from '@/lib/server/aiModelRegistry';
 import {
   AiProviderError,
   getAiProviderAdapter,
   isAiProvider,
+  resolveVisionFallbackProviders,
 } from '@/lib/server/aiProviders';
 import { getSession, requireSession } from '@/lib/server/auth';
 import { mapDatabaseBootstrapToLifeOs } from '@/lib/server/bootstrapMapper';
@@ -141,6 +145,7 @@ export async function POST(request: Request) {
   let modelOverride: string | null = null;
   let apiKey: string | null = null;
   let mode: 'managed' | 'byok' | 'local' = 'managed';
+  const byokVisionCandidates: Array<{ provider: AiProvider; apiKey: string }> = [];
 
   if (session) {
     const userId = session.userId;
@@ -279,6 +284,7 @@ export async function POST(request: Request) {
           : isAiProvider(aiConn.providerId)
             ? aiConn.providerId
             : 'groq';
+        byokVisionCandidates.push({ provider, apiKey });
         modelOverride = normalizeOverride(rawAiPref?.model);
       } catch {
         return Response.json(
@@ -308,8 +314,15 @@ export async function POST(request: Request) {
       apiKey = managedServer.apiKey;
       provider = managedServer.provider;
       modelOverride = modelOverride ?? managedServer.defaultModelOverride;
-    } else {
-      if (attachedImage) {
+    } else if (attachedImage) {
+      // Mesmo sem chave primária, verifica se há provedor de visão (Gemini/OpenRouter/Anthropic) no ambiente
+      const envVisionProviders = resolveVisionFallbackProviders({
+        byokCandidates: byokVisionCandidates,
+      });
+      if (envVisionProviders.length > 0) {
+        apiKey = envVisionProviders[0].apiKey;
+        provider = envVisionProviders[0].provider;
+      } else {
         return Response.json(
           {
             ok: true,
@@ -319,13 +332,14 @@ export async function POST(request: Request) {
             model: 'determinístico',
             fallbackUsed: false,
             reply:
-              'A leitura automática de comprovantes e fotos exige um provedor de IA com visão ativo. Você pode descrever a compra por texto ou voz agora, ou configurar um provedor com visão (Gemini, Claude, Groq Llama 4 ou OpenRouter) em Configurações → IA & Automações.',
+              'A leitura automática de comprovantes e fotos exige um provedor de IA com visão ativo. Você pode descrever a compra por texto ou voz agora, ou configurar um provedor com visão (Google Gemini, OpenRouter ou Anthropic Claude) em Configurações → IA & Automações.',
             actions: [],
             insights: [],
           },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
       }
+    } else {
       // Fallback determinístico útil caso o ambiente ainda não tenha chave de IA configurada
       const localRes = buildLocalChatFallback(message, contextSnapshot);
       return Response.json(
@@ -345,19 +359,6 @@ export async function POST(request: Request) {
     }
   }
 
-  const adapter = getAiProviderAdapter(provider);
-  const resolved = attachedImage
-    ? await resolveVisionModel({
-        provider,
-        apiKey: apiKey!,
-        preferredModel: modelOverride,
-      })
-    : await resolveActiveModel({
-        provider,
-        apiKey: apiKey!,
-        preferredModel: modelOverride,
-      });
-
   const historyBlock =
     history.length > 0
       ? `Histórico recente da conversa:\n${history
@@ -371,6 +372,68 @@ export async function POST(request: Request) {
 
   const userPrompt = `${historyBlock}Mensagem atual do usuário:\n${message}${visionInstructions}\n\nContexto real atual do usuário (JSON):\n${JSON.stringify(contextSnapshot)}`;
 
+  // Fluxo multimodal (imagem): tenta o provedor ativo e faz fallback automático entre provedores
+  // com visão configurados (Google Gemini → OpenRouter → Anthropic Claude), preservando a Groq para texto/Whisper.
+  if (attachedImage) {
+    const visionOutcome = await executeVisionChatWithFallback({
+      primaryProvider: provider,
+      primaryApiKey: apiKey!,
+      primaryModelOverride: modelOverride,
+      byokCandidates: byokVisionCandidates,
+      systemPrompt: CHAT_SYSTEM_PROMPT,
+      userPrompt,
+      image: { base64: attachedImage.base64, mimeType: attachedImage.mimeType },
+      temperature: 0.25,
+    });
+
+    if (!visionOutcome.ok) {
+      return Response.json(
+        {
+          ok: true,
+          mode,
+          provider: visionOutcome.provider,
+          providerLabel: visionOutcome.providerLabel,
+          model: visionOutcome.model,
+          fallbackUsed: visionOutcome.triedProviders.length > 1,
+          warning: visionOutcome.lastError,
+          reply:
+            'Nenhum provedor de IA com suporte a visão está disponível ou configurado no momento. Você pode descrever a compra por texto ou microfone, ou adicionar uma chave do Google Gemini, OpenRouter ou Anthropic Claude em Configurações → IA & Automações.',
+          actions: [],
+          insights: [],
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const parsedVision = parseAssistantChatResponse(visionOutcome.chatResult.content, {
+      selectedMonthKey: contextSnapshot.selectedMonthKey,
+      todayIso: contextSnapshot.today,
+    });
+
+    return Response.json(
+      {
+        ok: true,
+        mode,
+        provider: visionOutcome.provider,
+        providerLabel: visionOutcome.providerLabel,
+        model: visionOutcome.model,
+        fallbackUsed: visionOutcome.fallbackUsed,
+        reply: parsedVision.reply,
+        actions: parsedVision.actions,
+        insights: parsedVision.insights,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  // Fluxo texto padrão (mantém o provedor ativo — ex.: Groq — intacto)
+  const adapter = getAiProviderAdapter(provider);
+  const resolved = await resolveActiveModel({
+    provider,
+    apiKey: apiKey!,
+    preferredModel: modelOverride,
+  });
+
   let chosenModel = resolved.model;
   let fallbackUsed = false;
   let chatResult;
@@ -381,111 +444,34 @@ export async function POST(request: Request) {
       model: chosenModel,
       systemPrompt: CHAT_SYSTEM_PROMPT,
       userPrompt,
-      ...(attachedImage
-        ? { image: { base64: attachedImage.base64, mimeType: attachedImage.mimeType } }
-        : {}),
       temperature: 0.25,
     });
   } catch (err) {
-    if (
-      err instanceof AiProviderError &&
-      (err.isModelNotFound || (attachedImage && err.isVisionUnsupported))
-    ) {
+    if (err instanceof AiProviderError && err.isModelNotFound) {
       invalidateModelCache(provider);
-      const nextResolved = attachedImage
-        ? await resolveVisionModel({
-            provider,
-            apiKey: apiKey!,
-            preferredModel: null,
-            forceRefresh: true,
-            excludeModels: [chosenModel],
-          })
-        : await resolveActiveModel({
-            provider,
-            apiKey: apiKey!,
-            preferredModel: null,
-            forceRefresh: true,
-            excludeModels: [chosenModel],
-          });
+      const nextResolved = await resolveActiveModel({
+        provider,
+        apiKey: apiKey!,
+        preferredModel: null,
+        forceRefresh: true,
+        excludeModels: [chosenModel],
+      });
 
-      if (nextResolved.model !== chosenModel) {
-        try {
-          const failedModel = chosenModel;
-          chosenModel = nextResolved.model;
-          fallbackUsed = true;
-          chatResult = await adapter.chatJson({
-            apiKey: apiKey!,
-            model: chosenModel,
-            systemPrompt: CHAT_SYSTEM_PROMPT,
-            userPrompt,
-            ...(attachedImage
-              ? { image: { base64: attachedImage.base64, mimeType: attachedImage.mimeType } }
-              : {}),
-            temperature: 0.25,
-          });
-          if (!attachedImage) {
-            promoteFallbackModelInCache(provider, failedModel, chatResult.modelUsed || chosenModel);
-          }
-        } catch (retryErr) {
-          if (attachedImage) {
-            return Response.json(
-              {
-                ok: true,
-                mode,
-                provider,
-                providerLabel: adapter.label,
-                model: chosenModel,
-                fallbackUsed: true,
-                warning:
-                  retryErr instanceof Error
-                    ? retryErr.message
-                    : 'Modelo com visão indisponível neste provedor.',
-                reply: `O provedor ativo (${adapter.label}) não conseguiu analisar a imagem neste momento. Você pode descrever a compra por texto ou microfone, ou configurar um modelo com visão (como Gemini ou Claude) em Configurações → IA & Automações.`,
-                actions: [],
-                insights: [],
-              },
-              { status: 200, headers: { 'Cache-Control': 'no-store' } },
-            );
-          }
-          throw retryErr;
-        }
-      } else if (attachedImage) {
-        return Response.json(
-          {
-            ok: true,
-            mode,
-            provider,
-            providerLabel: adapter.label,
-            model: chosenModel,
-            fallbackUsed: false,
-            reply: `O provedor/modelo ativo (${adapter.label}) não suporta leitura de imagens. Descreva a compra por texto ou voz, ou configure um provedor com visão em Configurações → IA & Automações.`,
-            actions: [],
-            insights: [],
-          },
-          { status: 200, headers: { 'Cache-Control': 'no-store' } },
-        );
+      if (nextResolved.model && nextResolved.model !== chosenModel) {
+        const failedModel = chosenModel;
+        chosenModel = nextResolved.model;
+        fallbackUsed = true;
+        chatResult = await adapter.chatJson({
+          apiKey: apiKey!,
+          model: chosenModel,
+          systemPrompt: CHAT_SYSTEM_PROMPT,
+          userPrompt,
+          temperature: 0.25,
+        });
+        promoteFallbackModelInCache(provider, failedModel, chatResult.modelUsed || chosenModel);
       } else {
         throw err;
       }
-    } else if (attachedImage) {
-      return Response.json(
-        {
-          ok: true,
-          mode,
-          provider,
-          providerLabel: adapter.label,
-          model: chosenModel,
-          fallbackUsed: false,
-          warning:
-            err instanceof Error
-              ? err.message
-              : 'Não foi possível ler a imagem com o provedor ativo.',
-          reply: `Não consegui analisar a imagem com ${adapter.label} agora. Você pode ditar ou digitar os dados da compra, ou ajustar o modelo de visão em Configurações → IA & Automações.`,
-          actions: [],
-          insights: [],
-        },
-        { status: 200, headers: { 'Cache-Control': 'no-store' } },
-      );
     } else {
       // Fallback gracioso em erro transitório de rede/rate-limit para manter o chat utilizável
       const localRes = buildLocalChatFallback(message, contextSnapshot);
@@ -508,6 +494,10 @@ export async function POST(request: Request) {
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     }
+  }
+
+  if (!chatResult) {
+    throw new Error('Não foi possível obter resposta do provedor de IA.');
   }
 
   const parsed = parseAssistantChatResponse(chatResult.content, {

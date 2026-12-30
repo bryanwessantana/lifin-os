@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
 import Link from 'next/link';
-import { BrandMark } from '@/components/BrandMark';
 import { BentoFeaturesSection } from '@/components/marketing/BentoFeaturesSection';
+import { BusinessLandingSection } from '@/components/marketing/BusinessLandingSection';
 import { HeroShowcase } from '@/components/marketing/HeroShowcase';
 import { HorizontalFlowSection } from '@/components/marketing/HorizontalFlowSection';
 import {
@@ -12,6 +12,7 @@ import {
 import { PresentationFaq, type FaqItem } from '@/components/marketing/PresentationFaq';
 import { PresentationHeader } from '@/components/marketing/PresentationHeader';
 import { PricingSection } from '@/components/marketing/PricingSection';
+import { PublicFooter } from '@/components/marketing/PublicFooter';
 
 export const metadata: Metadata = {
   title: {
@@ -35,7 +36,7 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: 'A IA consegue ler fotos de comprovantes e áudio?',
     answer:
-      'Sim — envie fotos de compras, notas fiscais ou comprovantes Pix e use o microfone diretamente no Assistente IA e no Smart Quick Add. Toda alteração exibe prévia antes de salvar e conta com botão Desfazer.',
+      'Sim. A entrada por voz funciona via Groq Whisper (padrão). Já a leitura automática de fotos de comprovantes e notas fiscais requer uma API key com suporte a visão ativa (como Google Gemini, Anthropic Claude ou OpenRouter) — quando apenas o provedor gratuito da Groq sem visão estiver ativo, o botão de imagem fica automaticamente desabilitado no chat para evitar erros. Toda alteração exibe prévia antes de salvar e conta com botão Desfazer.',
   },
   {
     question: 'Meus dados ficam salvos na nuvem?',
@@ -57,7 +58,7 @@ const FAQ_ITEMS: FaqItem[] = [
 export default function ApresentacaoPage() {
   return (
     <LandingMotionProvider>
-      <div className="min-h-screen overflow-x-hidden bg-[var(--bg-app)] font-sans text-[var(--text-primary)]">
+      <div className="min-h-screen overflow-x-clip bg-[var(--bg-app)] font-sans text-[var(--text-primary)]">
         <PresentationHeader />
 
         <main>
@@ -70,6 +71,9 @@ export default function ApresentacaoPage() {
           {/* Fluxo horizontal conectado (Como funciona) */}
           <HorizontalFlowSection />
 
+          {/* Seção dedicada ao modo Business (CPF e CNPJ em um só lugar) */}
+          <BusinessLandingSection />
+
           {/* Preços com seletor animado e hover sutil */}
           <PricingSection />
 
@@ -77,7 +81,7 @@ export default function ApresentacaoPage() {
           <section
             id="faq"
             aria-labelledby="faq-heading"
-            className="scroll-mt-24 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 py-20 sm:py-28"
+            className="scroll-mt-20 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 pt-12 pb-20 sm:pt-16 sm:pb-24 md:scroll-mt-24"
           >
             <div className="mx-auto max-w-3xl space-y-10 px-4 sm:px-6 lg:px-8">
               <Reveal className="space-y-3 text-center">
@@ -146,93 +150,8 @@ export default function ApresentacaoPage() {
           </section>
         </main>
 
-        {/* Rodapé minimalista */}
-        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
-          <div className="mx-auto max-w-6xl px-4 pt-12 pb-10 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
-              <div className="space-y-3">
-                <BrandMark size="sm" showWordmark />
-                <p className="max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
-                  Sistema pessoal de finanças, metas e rotina com assistente IA multimodal na nuvem.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 sm:gap-6 md:col-span-3">
-                <div className="min-w-0 space-y-3">
-                  <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                    Produto
-                  </h3>
-                  <ul className="space-y-2 text-xs text-[var(--text-secondary)] sm:text-sm">
-                    <li>
-                      <a href="#produto" className="transition-colors hover:text-[var(--text-primary)]">
-                        Produto
-                      </a>
-                    </li>
-                    <li>
-                      <a href="#recursos" className="transition-colors hover:text-[var(--text-primary)]">
-                        Recursos
-                      </a>
-                    </li>
-                    <li>
-                      <a href="#precos" className="transition-colors hover:text-[var(--text-primary)]">
-                        Preços
-                      </a>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="min-w-0 space-y-3">
-                  <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                    Conta
-                  </h3>
-                  <ul className="space-y-2 text-xs text-[var(--text-secondary)] sm:text-sm">
-                    <li>
-                      <Link href="/login" className="transition-colors hover:text-[var(--text-primary)]">
-                        Entrar
-                      </Link>
-                    </li>
-                    <li>
-                      <Link href="/login" className="transition-colors hover:text-[var(--text-primary)]">
-                        Criar conta
-                      </Link>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="min-w-0 space-y-3">
-                  <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-                    Legal
-                  </h3>
-                  <ul className="space-y-2 text-xs text-[var(--text-secondary)] sm:text-sm">
-                    <li>
-                      <a href="#faq" className="transition-colors hover:text-[var(--text-primary)]">
-                        Termos de uso
-                      </a>
-                    </li>
-                    <li>
-                      <a href="#faq" className="transition-colors hover:text-[var(--text-primary)]">
-                        Privacidade
-                      </a>
-                    </li>
-                    <li>
-                      <a
-                        href="mailto:contato@lifinos.app"
-                        className="transition-colors hover:text-[var(--text-primary)]"
-                      >
-                        Contato
-                      </a>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-[var(--border-subtle)] pt-6 text-xs text-[var(--text-muted)] sm:flex-row sm:items-center">
-              <span>© 2026 LiFin OS. Todos os direitos reservados.</span>
-              <span className="font-mono text-[11px]">Finanças · Metas · Rotina · IA</span>
-            </div>
-          </div>
-        </footer>
+        {/* Rodapé minimalista unificado */}
+        <PublicFooter />
       </div>
     </LandingMotionProvider>
   );

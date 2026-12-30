@@ -24,6 +24,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { MetricsPanel, StatTile } from '@/components/ui/StatTile';
 import { useLifeOs } from '@/context/LifeOsContext';
+import { cn } from '@/lib/cn';
 import type { SafeIntegrationConnectionDto } from '@/lib/server/integrationsHelper';
 import {
   calculateConsolidatedFinancialGoals,
@@ -53,6 +54,7 @@ import { AUTH_PROVIDERS } from '@/lib/authProviders';
 import { INTEGRATIONS } from '@/lib/oauth';
 import { readLocalStorageEntries } from '@/lib/storage';
 import { useClientValue } from '@/lib/useClientValue';
+import { getWorkspaceCopy } from '@/lib/workspaceLabels';
 import type { MonthKey } from '@/types/finance';
 
 /* ------------------------------- Visão Geral ------------------------------- */
@@ -83,7 +85,7 @@ export function OverviewMetricsPanel() {
 
   if (!showFinance) {
     return (
-      <MetricsPanel title="Panorama do mês" description={record.label} icon={<Gauge />}>
+      <MetricsPanel title="Panorama do mês" icon={<Gauge />}>
         {showRoutine && (
           <StatTile
             featured
@@ -107,7 +109,6 @@ export function OverviewMetricsPanel() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             Panorama do mês
           </h2>
-          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">· {record.label}</span>
         </div>
       </div>
 
@@ -299,7 +300,6 @@ export function FinanceMetricsPanel() {
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             Métricas financeiras
           </h2>
-          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">· {record.label}</span>
         </div>
       </div>
 
@@ -605,74 +605,127 @@ export function RoutineMetricsPanel() {
 /* ------------------------------- Performance ------------------------------- */
 
 export function PerformanceMetricsPanel() {
-  const { financeData, routineData, selectedMonthKey, performancePrefs } = useLifeOs();
+  const {
+    financeData,
+    routineData,
+    selectedMonthKey,
+    performancePrefs,
+    activeWorkspace,
+    accountProfile,
+  } = useLifeOs();
+  const wsCopy = getWorkspaceCopy(activeWorkspace.type, accountProfile.language);
   const m = calculatePerformanceRouteMetrics(financeData, routineData, selectedMonthKey);
-  const adherence = calculatePeriodAdherenceSnapshots(routineData, {
-    weekly: performancePrefs.weeklyWeight,
-    daily: performancePrefs.dailyWeight,
-  });
+  const adherence = calculatePeriodAdherenceSnapshots(
+    routineData,
+    {
+      weekly: performancePrefs.weeklyWeight,
+      daily: performancePrefs.dailyWeight,
+    },
+    { referenceDate: selectedMonthKey },
+  );
   const series = adherence.quarterlySeries;
   const first = series[0]?.percent ?? 0;
   const last = series.at(-1)?.percent ?? 0;
-  const trend = last - first;
+  const trend = series.length > 1 ? last - first : last;
+  const hasMultipleQuarters = series.length > 1;
 
   return (
-    <MetricsPanel title="Ritmo rumo às metas" description={`Referência: ${getMonthLabel(selectedMonthKey)}`} icon={<Rocket />}>
-      <StatTile
-        label="Velocidade mensal"
-        icon={<TrendingUp />}
-        tone="emerald"
-        value={formatBRL(m.totalMonthlyVelocity)}
-        hint="Aporte líquido médio/mês (6 meses)"
-      />
-      <StatTile
-        label="Gap restante"
-        icon={<Hourglass />}
-        tone="amber"
-        value={formatBRL(m.totalRemaining)}
-        hint={`${financeData.goals.length} ${financeData.goals.length === 1 ? 'meta financeira' : 'metas financeiras'}`}
-      />
-      <StatTile
-        label="Projeção de conclusão"
-        icon={<CalendarRange />}
-        tone="violet"
-        value={<span className="text-base sm:text-lg">{m.projectedCompletion ? getMonthLabel(m.projectedCompletion) : financeData.goals.length === 0 ? '—' : 'Sem ritmo'}</span>}
-        hint={m.projectedCompletion ? 'Todas as metas no ritmo atual' : 'Alguma meta sem aportes recentes'}
-      />
-      <StatTile
-        label="Metas no prazo"
-        icon={<Target />}
-        tone={m.goalsWithDeadline > 0 && m.goalsOnTrack === m.goalsWithDeadline ? 'emerald' : 'amber'}
-        value={m.goalsWithDeadline > 0 ? `${m.goalsOnTrack}/${m.goalsWithDeadline}` : '—'}
-        progress={m.goalsWithDeadline > 0 ? (m.goalsOnTrack / m.goalsWithDeadline) * 100 : undefined}
-        hint="Considerando prazo × velocidade"
-      />
-      <StatTile
-        label="Metas de performance"
-        icon={<Gauge />}
-        tone="cyan"
-        value={formatPercent(m.performanceGoalsAvg)}
-        progress={m.performanceGoalsAvg}
-        hint={m.lateGoals > 0 ? `${m.lateGoals} atrasada(s)` : 'Nenhuma atrasada'}
-      />
-      <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 sm:p-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">Evolução da consistência</span>
-          <span className={`text-xs font-semibold tabular-nums ${trend >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-            {trend >= 0 ? '+' : ''}
-            {trend.toFixed(1).replace('.', ',')} pp
-          </span>
-        </div>
-        <div className="flex h-12 items-end gap-1.5" role="img" aria-label={`Consistência por período: ${series.map((p) => `${p.label} ${p.percent}%`).join(', ')}`}>
-          {series.map((p) => (
-            <div key={p.label} className="flex flex-1 flex-col items-center gap-1">
-              <div className="w-full rounded-t bg-cyan-500/70" style={{ height: `${Math.max(4, (p.percent / 100) * 40)}px` }} title={`${p.label}: ${p.percent}%`} />
-              <span className="text-[9px] text-[var(--text-muted)]">{p.label}</span>
-            </div>
-          ))}
+    <section aria-label="Evolução e ritmo rumo às metas" className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Rocket className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          {wsCopy.performancePanelTitle}
+        </h2>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile
+          featured
+          label="Velocidade mensal"
+          icon={<TrendingUp />}
+          tone="emerald"
+          value={formatBRL(m.totalMonthlyVelocity)}
+          hint="Aporte líquido médio/mês (6 meses)"
+        />
+
+        <StatTile
+          label="Gap restante"
+          icon={<Hourglass />}
+          tone="amber"
+          value={formatBRL(m.totalRemaining)}
+          hint={`${financeData.goals.length} ${financeData.goals.length === 1 ? 'meta financeira' : 'metas financeiras'}`}
+        />
+
+        <StatTile
+          label="Projeção de conclusão"
+          icon={<CalendarRange />}
+          tone="violet"
+          value={
+            <span className="text-lg sm:text-xl">
+              {m.projectedCompletion
+                ? getMonthLabel(m.projectedCompletion)
+                : financeData.goals.length === 0
+                  ? '—'
+                  : 'Sem ritmo'}
+            </span>
+          }
+          hint={
+            m.projectedCompletion
+              ? 'Todas as metas no ritmo atual'
+              : financeData.goals.length === 0
+                ? 'Cadastre metas em Reservas & Metas'
+                : 'Alguma meta sem aportes recentes'
+          }
+        />
+
+        <div className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs font-medium text-[var(--text-muted)]">
+              Evolução da consistência (Q1–Q4)
+            </span>
+            <span
+              className={`font-mono text-xs font-semibold tabular-nums ${
+                hasMultipleQuarters
+                  ? trend >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                  : 'text-cyan-600 dark:text-cyan-400'
+              }`}
+            >
+              {hasMultipleQuarters
+                ? `${trend >= 0 ? '+' : ''}${trend.toFixed(1).replace('.', ',')} pp`
+                : `${last.toFixed(1).replace('.', ',')}%`}
+            </span>
+          </div>
+
+          <div
+            className="grid h-16 items-end gap-2"
+            style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}
+            role="img"
+            aria-label={`Consistência por trimestre: ${series.map((p) => `${p.label} ${p.percent}%`).join(', ')}`}
+          >
+            {series.map((p) => (
+              <div key={p.label} className="flex flex-col items-center gap-1">
+                <span className="font-mono text-[9px] tabular-nums text-[var(--text-muted)]">
+                  {Math.round(p.percent)}%
+                </span>
+                <div
+                  className={cn(
+                    'w-full max-w-[48px] rounded-t-md transition-all',
+                    p.percent > 0 ? 'bg-cyan-500/85' : 'bg-[var(--bg-subtle)]',
+                  )}
+                  style={{ height: `${Math.max(4, (p.percent / 100) * 34)}px` }}
+                  title={`${p.label}: ${p.percent}%`}
+                />
+                <span className="text-[10px] font-semibold text-[var(--text-muted)]">
+                  {p.label}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
-    </MetricsPanel>
+    </section>
   );
 }
 

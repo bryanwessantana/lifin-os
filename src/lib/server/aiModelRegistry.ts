@@ -11,6 +11,8 @@ export interface ProviderModelCacheEntry {
   models: AiModelInfo[];
   rankedModelIds: string[];
   activeModel: string;
+  rankedVisionModelIds: string[];
+  activeVisionModel: string | null;
   updatedAt: string;
   expiresAtMs: number;
 }
@@ -130,12 +132,12 @@ function scoreModel(provider: AiProvider, model: AiModelInfo): number {
   if (provider === 'groq') {
     if (id === 'llama-3.3-70b-versatile') score += 1000;
     else if (id.includes('llama-3.3-70b')) score += 920;
-    else if (id.includes('llama-4-maverick')) score += 880;
-    else if (id.includes('llama-4-scout')) score += 840;
-    else if (id.includes('gpt-oss-120b')) score += 820;
-    else if (id.includes('qwen3-32b') || id.includes('qwen-qwq')) score += 790;
+    else if (id.includes('llama-4-scout')) score += 880;
+    else if (id.includes('gpt-oss-120b')) score += 840;
+    else if (id.includes('qwen3-32b') || id.includes('qwen-qwq')) score += 800;
     else if (id.includes('kimi-k2')) score += 780;
     else if (id.includes('deepseek-r1-distill-llama-70b')) score += 760;
+    else if (id.includes('llama-4-maverick')) score += 720;
     else if (id.includes('llama-3.1-8b-instant')) score += 700;
     else if (id.includes('gpt-oss-20b')) score += 680;
     else if (id.includes('llama')) score += 600;
@@ -217,13 +219,29 @@ export function getModelCacheEntry(
   provider: AiProvider,
   nowMs: number = Date.now(),
 ): ProviderModelCacheEntry | null {
-  const entry = modelCache.get(provider);
-  if (!entry) return null;
-  if (nowMs >= entry.expiresAtMs) {
+  const raw = modelCache.get(provider);
+  if (!raw) return null;
+  if (nowMs >= raw.expiresAtMs) {
     modelCache.delete(provider);
     return null;
   }
-  return entry;
+  const models = Array.isArray(raw.models) ? raw.models : [];
+  const rankedModelIds = Array.isArray(raw.rankedModelIds) ? raw.rankedModelIds : [];
+  const rankedVisionModelIds = Array.isArray(raw.rankedVisionModelIds)
+    ? raw.rankedVisionModelIds
+    : rankVisionModels(provider, models).map((m) => m.id);
+  const activeVisionModel =
+    typeof raw.activeVisionModel === 'string'
+      ? raw.activeVisionModel
+      : (rankedVisionModelIds[0] ?? null);
+
+  return {
+    ...raw,
+    models,
+    rankedModelIds,
+    rankedVisionModelIds,
+    activeVisionModel,
+  };
 }
 
 export function invalidateModelCache(provider?: AiProvider): void {
@@ -277,6 +295,52 @@ export function promoteFallbackModelInCache(
     models: [{ id: cleanWorking, provider, active: true }],
     rankedModelIds: [cleanWorking],
     activeModel: cleanWorking,
+    rankedVisionModelIds: isVisionCapableModelId(provider, cleanWorking) ? [cleanWorking] : [],
+    activeVisionModel: isVisionCapableModelId(provider, cleanWorking) ? cleanWorking : null,
+    updatedAt: new Date(nowMs).toISOString(),
+    expiresAtMs: nowMs + MODEL_CACHE_TTL_MS,
+  });
+}
+
+/**
+ * Promove o modelo de visão que respondeu com sucesso e remove o modelo
+ * indisponível/descontinuado do cache de visão de 24h.
+ */
+export function promoteFallbackVisionModelInCache(
+  provider: AiProvider,
+  failedModel: string,
+  workingModel: string,
+  nowMs: number = Date.now(),
+): void {
+  const cleanWorking = workingModel.trim();
+  const cleanFailed = failedModel.trim();
+  if (!cleanWorking) return;
+
+  const existing = getModelCacheEntry(provider, nowMs);
+  if (existing) {
+    const existingVisionIds = Array.isArray(existing.rankedVisionModelIds)
+      ? existing.rankedVisionModelIds
+      : [];
+    const remainingVisionIds = existingVisionIds.filter(
+      (id) => id !== cleanFailed && id !== cleanWorking,
+    );
+    modelCache.set(provider, {
+      ...existing,
+      activeVisionModel: cleanWorking,
+      rankedVisionModelIds: [cleanWorking, ...remainingVisionIds],
+      updatedAt: new Date(nowMs).toISOString(),
+    });
+    return;
+  }
+
+  const adapter = getAiProviderAdapter(provider);
+  modelCache.set(provider, {
+    provider,
+    models: [{ id: cleanWorking, provider, active: true }],
+    rankedModelIds: [...adapter.staticFallbackModels],
+    activeModel: adapter.fallbackModel,
+    rankedVisionModelIds: [cleanWorking],
+    activeVisionModel: cleanWorking,
     updatedAt: new Date(nowMs).toISOString(),
     expiresAtMs: nowMs + MODEL_CACHE_TTL_MS,
   });
@@ -331,11 +395,16 @@ export async function refreshProviderModels(params: {
   const ranked = rankChatModels(params.provider, rawModels);
   if (ranked.length === 0) return null;
 
+  const rankedVision = rankVisionModels(params.provider, ranked);
+  const rankedVisionModelIds = rankedVision.map((m) => m.id);
+
   const entry: ProviderModelCacheEntry = {
     provider: params.provider,
     models: ranked,
     rankedModelIds: ranked.map((m) => m.id),
     activeModel: ranked[0].id,
+    rankedVisionModelIds,
+    activeVisionModel: rankedVisionModelIds[0] ?? null,
     updatedAt: new Date(nowMs).toISOString(),
     expiresAtMs: nowMs + MODEL_CACHE_TTL_MS,
   };
@@ -424,28 +493,60 @@ function isVisionCapableModelId(provider: AiProvider, modelId: string): boolean 
   if (provider === 'gemini') return /^gemini/i.test(id);
   if (provider === 'anthropic') return /^claude/i.test(id);
   if (provider === 'groq') {
-    return /llama-4-(scout|maverick)|vision|llava/i.test(id);
+    return /llama-4-scout|llama-4-maverick|vision|llava|pixtral|qwen.*vl|molmo/i.test(id);
   }
   // OpenRouter
-  return /gemini-2|gemini-3|gpt-4o|gpt-4\.1|claude-3|claude-4|claude-sonnet|llama-4-(scout|maverick)|vision|qwen.*vl/i.test(
+  return /gemini-2|gemini-3|gpt-4o|gpt-4\.1|claude-3|claude-4|claude-sonnet|llama-4-(scout|maverick)|vision|qwen.*vl|pixtral/i.test(
     id,
   );
 }
 
+function scoreVisionModel(provider: AiProvider, model: AiModelInfo): number {
+  const id = model.id.toLowerCase();
+  if (provider === 'groq') {
+    // Prioriza explicitamente llama-4-scout sobre modelos legados/descontinuados (ex.: maverick)
+    if (id === 'meta-llama/llama-4-scout-17b-16e-instruct') return 1000;
+    if (id.includes('llama-4-scout')) return 950;
+    if (id.includes('qwen') && id.includes('vl')) return 820;
+    if (id.includes('pixtral') || id.includes('llava') || id.includes('vision')) return 700;
+    if (id.includes('llama-4-maverick')) return 200;
+    return 400;
+  }
+  return scoreModel(provider, model);
+}
+
+export function rankVisionModels(provider: AiProvider, models: AiModelInfo[]): AiModelInfo[] {
+  const visionOnly = filterActiveChatModels(models).filter((m) =>
+    isVisionCapableModelId(provider, m.id),
+  );
+  return [...visionOnly].sort((a, b) => {
+    const diff = scoreVisionModel(provider, b) - scoreVisionModel(provider, a);
+    if (diff !== 0) return diff;
+    const createdDiff = (b.createdAt ?? 0) - (a.createdAt ?? 0);
+    if (createdDiff !== 0) return createdDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 /**
  * Seleciona um modelo compatível com visão (imagem de compras/comprovantes)
- * para o provedor ativo, priorizando modelos descobertos no cache/API.
+ * para o provedor ativo:
+ * - Respeita override explícito (`preferredModel` ou `GROQ_VISION_MODEL` no ambiente) se não excluído.
+ * - Consulta o cache de 24h (`rankedVisionModelIds`) ou faz descoberta dinâmica via `/models`.
+ * - Fallback seguro para `staticVisionFallbackModels` (ex.: `meta-llama/llama-4-scout-17b-16e-instruct`).
  */
 export async function resolveVisionModel(params: {
   provider: AiProvider;
   apiKey?: string | null;
   preferredModel?: string | null;
+  envVisionModel?: string | null;
   excludeModels?: string[];
   forceRefresh?: boolean;
   nowMs?: number;
   fetchImpl?: typeof fetch;
 }): Promise<ResolvedModelResult> {
   const adapter = getAiProviderAdapter(params.provider);
+  const nowMs = params.nowMs ?? Date.now();
   const excluded = new Set((params.excludeModels ?? []).map((m) => m.trim()).filter(Boolean));
 
   const cleanedPreferred = params.preferredModel?.trim() ?? '';
@@ -458,41 +559,74 @@ export async function resolveVisionModel(params: {
     return {
       model: cleanedPreferred,
       source: 'override',
-      cacheUpdatedAt: getModelCacheEntry(params.provider, params.nowMs)?.updatedAt ?? null,
+      cacheUpdatedAt: getModelCacheEntry(params.provider, nowMs)?.updatedAt ?? null,
       availableModels: [...adapter.staticVisionFallbackModels],
     };
   }
 
-  const base = await resolveActiveModel({
-    provider: params.provider,
-    apiKey: params.apiKey,
-    preferredModel: null,
-    forceRefresh: params.forceRefresh,
-    nowMs: params.nowMs,
-    fetchImpl: params.fetchImpl,
-  });
+  const envConfigured =
+    params.envVisionModel !== undefined
+      ? params.envVisionModel?.trim() ?? ''
+      : params.provider === 'groq'
+        ? (process.env.GROQ_VISION_MODEL?.trim() ?? '')
+        : '';
 
-  const visionCandidates = base.availableModels.filter(
-    (id) => isVisionCapableModelId(params.provider, id) && !excluded.has(id),
-  );
-  if (visionCandidates.length > 0) {
+  if (envConfigured && !excluded.has(envConfigured)) {
     return {
-      model: visionCandidates[0],
-      source: base.source,
-      cacheUpdatedAt: base.cacheUpdatedAt,
-      availableModels: visionCandidates,
+      model: envConfigured,
+      source: 'override',
+      cacheUpdatedAt: getModelCacheEntry(params.provider, nowMs)?.updatedAt ?? null,
+      availableModels: [envConfigured, ...adapter.staticVisionFallbackModels],
     };
   }
 
-  const staticPicked =
-    pickFirstAvailable(adapter.staticVisionFallbackModels, excluded) ??
-    adapter.staticVisionFallbackModels[0] ??
-    adapter.fallbackModel;
+  let entry = params.forceRefresh ? null : getModelCacheEntry(params.provider, nowMs);
+  let freshlyFetched = false;
+
+  if (!entry && params.apiKey?.trim()) {
+    try {
+      entry = await refreshProviderModels({
+        provider: params.provider,
+        apiKey: params.apiKey.trim(),
+        nowMs,
+        fetchImpl: params.fetchImpl,
+      });
+      freshlyFetched = Boolean(entry);
+    } catch {
+      entry = null;
+    }
+  }
+
+  if (
+    entry &&
+    Array.isArray(entry.rankedVisionModelIds) &&
+    entry.rankedVisionModelIds.length > 0
+  ) {
+    const picked = pickFirstAvailable(entry.rankedVisionModelIds, excluded);
+    if (picked) {
+      return {
+        model: picked,
+        source: freshlyFetched ? 'fetched' : 'cache',
+        cacheUpdatedAt: entry.updatedAt,
+        availableModels: [...entry.rankedVisionModelIds],
+      };
+    }
+  }
+
+  const staticPicked = pickFirstAvailable(adapter.staticVisionFallbackModels, excluded);
+  if (staticPicked) {
+    return {
+      model: staticPicked,
+      source: 'fallback',
+      cacheUpdatedAt: entry?.updatedAt ?? null,
+      availableModels: [...adapter.staticVisionFallbackModels],
+    };
+  }
 
   return {
-    model: staticPicked,
+    model: adapter.staticVisionFallbackModels[0] ?? adapter.fallbackModel,
     source: 'fallback',
-    cacheUpdatedAt: base.cacheUpdatedAt,
+    cacheUpdatedAt: entry?.updatedAt ?? null,
     availableModels: [...adapter.staticVisionFallbackModels],
   };
 }

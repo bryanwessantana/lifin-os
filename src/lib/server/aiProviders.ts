@@ -9,6 +9,22 @@ export const AI_PROVIDERS: readonly AiProvider[] = [
   'openrouter',
 ] as const;
 
+/**
+ * Ordem oficial de fallback entre provedores quando a requisição inclui imagem
+ * e o provedor ativo (ex.: Groq) não possui modelo de visão disponível.
+ */
+export const VISION_FALLBACK_PROVIDER_ORDER: readonly AiProvider[] = [
+  'gemini',
+  'openrouter',
+  'anthropic',
+] as const;
+
+export interface VisionFallbackProviderCandidate {
+  provider: AiProvider;
+  apiKey: string;
+  source: 'byok' | 'env';
+}
+
 export interface AiModelInfo {
   id: string;
   provider: AiProvider;
@@ -251,7 +267,6 @@ const groqAdapter: AiProviderAdapter = {
   ],
   staticVisionFallbackModels: [
     'meta-llama/llama-4-scout-17b-16e-instruct',
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
   ],
 
   validateKeyFormat(apiKey: string): string | null {
@@ -777,4 +792,58 @@ export function getAiProviderAdapter(provider: AiProvider): AiProviderAdapter {
 
 export function getAllAiProviderAdapters(): AiProviderAdapter[] {
   return AI_PROVIDERS.map((id) => ADAPTER_MAP[id]);
+}
+
+/**
+ * Resolve provedores alternativos com suporte a visão na ordem
+ * Google Gemini → OpenRouter → Anthropic Claude, combinando chaves BYOK e variáveis de ambiente.
+ * Mantém o provedor primário intacto para texto/Whisper quando não suporta visão.
+ */
+export function resolveVisionFallbackProviders(params: {
+  excludeProviders?: readonly AiProvider[];
+  byokCandidates?: ReadonlyArray<{ provider: AiProvider; apiKey: string }>;
+  env?: Record<string, string | undefined>;
+}): VisionFallbackProviderCandidate[] {
+  const excluded = new Set<AiProvider>(params.excludeProviders ?? []);
+  const env = params.env ?? process.env;
+
+  const envKeyByProvider: Record<AiProvider, string | undefined> = {
+    groq: env.GROQ_API_KEY?.trim() || undefined,
+    gemini: env.GEMINI_API_KEY?.trim() || env.GOOGLE_AI_API_KEY?.trim() || undefined,
+    openrouter: env.OPENROUTER_API_KEY?.trim() || undefined,
+    anthropic: env.ANTHROPIC_API_KEY?.trim() || undefined,
+  };
+
+  // Também considera AI_API_KEY genérica caso o prefixo identifique um provedor de visão
+  const genericKey = env.AI_API_KEY?.trim();
+  if (genericKey) {
+    const detected = detectProviderFromApiKey(genericKey);
+    if (detected && !envKeyByProvider[detected]) {
+      envKeyByProvider[detected] = genericKey;
+    }
+  }
+
+  const byokMap = new Map<AiProvider, string>();
+  for (const item of params.byokCandidates ?? []) {
+    const cleaned = item.apiKey?.trim();
+    if (cleaned && !byokMap.has(item.provider)) {
+      byokMap.set(item.provider, cleaned);
+    }
+  }
+
+  const results: VisionFallbackProviderCandidate[] = [];
+  for (const provider of VISION_FALLBACK_PROVIDER_ORDER) {
+    if (excluded.has(provider)) continue;
+    const byokKey = byokMap.get(provider);
+    if (byokKey) {
+      results.push({ provider, apiKey: byokKey, source: 'byok' });
+      continue;
+    }
+    const envKey = envKeyByProvider[provider];
+    if (envKey) {
+      results.push({ provider, apiKey: envKey, source: 'env' });
+    }
+  }
+
+  return results;
 }

@@ -74,6 +74,15 @@ export type AssistantChatAction =
       isFixed?: boolean;
     }
   | {
+      type: 'delete_transaction';
+      kind: 'INCOME' | 'EXPENSE';
+      transactionId: string;
+      description?: string;
+      amount?: number;
+      date?: string;
+      category?: string;
+    }
+  | {
       type: 'create_goal_movement';
       goalId: string;
       goalName?: string;
@@ -155,6 +164,7 @@ export interface ParsedAssistantChatResponse {
 export const CHAT_ACTION_LABELS: Record<AssistantChatActionType, string> = {
   create_transaction: 'Novo lançamento',
   update_transaction: 'Atualizar lançamento',
+  delete_transaction: 'Excluir lançamento',
   create_goal_movement: 'Movimentar meta',
   create_weekly_task: 'Nova tarefa semanal',
   toggle_habit: 'Marcar hábito',
@@ -520,6 +530,25 @@ function sanitizeChatAction(
     return hasChange ? updates : null;
   }
 
+  if (type === 'delete_transaction') {
+    const kind = r.kind === 'INCOME' ? 'INCOME' : r.kind === 'EXPENSE' ? 'EXPENSE' : null;
+    const transactionId = typeof r.transactionId === 'string' ? r.transactionId.trim() : '';
+    if (!kind || !SAFE_ID_RE.test(transactionId)) return null;
+    const description = cleanText(r.description, 120) || undefined;
+    const amount = r.amount !== undefined ? cleanAmount(r.amount) ?? undefined : undefined;
+    const date = typeof r.date === 'string' && isValidIsoDate(r.date) ? r.date : undefined;
+    const category = cleanText(r.category, 60) || undefined;
+    return {
+      type: 'delete_transaction',
+      kind,
+      transactionId,
+      ...(description ? { description } : {}),
+      ...(amount !== undefined ? { amount } : {}),
+      ...(date ? { date } : {}),
+      ...(category ? { category } : {}),
+    };
+  }
+
   if (type === 'create_goal_movement') {
     const goalId = typeof r.goalId === 'string' ? r.goalId.trim() : '';
     const amount = cleanAmount(r.amount);
@@ -676,6 +705,8 @@ function defaultActionTitle(action: AssistantChatAction): string {
       return `${action.kind === 'INCOME' ? 'Entrada' : 'Gasto'}: ${action.description} (${formatBRL(action.amount)})`;
     case 'update_transaction':
       return `Atualizar lançamento ${action.description ?? action.transactionId}`;
+    case 'delete_transaction':
+      return `Excluir ${action.kind === 'INCOME' ? 'entrada' : 'despesa'}: ${action.description ?? action.transactionId}${action.amount !== undefined ? ` (${formatBRL(action.amount)})` : ''}`;
     case 'create_goal_movement':
       return `${action.movementType === 'APORTE' ? 'Aporte' : 'Movimentação'} de ${formatBRL(action.amount)}${action.goalName ? ` em ${action.goalName}` : ''}`;
     case 'create_weekly_task':
@@ -767,7 +798,7 @@ export function parseAssistantChatResponse(
   const actions: ProposedChatAction[] = [];
   let rejectedActions = 0;
 
-  for (const item of rawActions.slice(0, 8)) {
+  for (const item of rawActions.slice(0, 15)) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       rejectedActions += 1;
       continue;
@@ -823,10 +854,11 @@ Responda EXCLUSIVAMENTE com um objeto JSON válido neste formato exato:
 
 Regras obrigatórias:
 1. Se o usuário só fez uma pergunta ou pediu análise/resumo, responda com profundidade em "reply" e deixe "actions": [] (ou sugira ações concretas apenas se forem claramente úteis).
-2. Se o usuário pediu para registrar/criar/atualizar algo, gere os itens correspondentes em "actions" e explique em "reply" que basta clicar em "Confirmar e salvar" para aplicar.
+2. Se o usuário pediu para registrar/criar/atualizar/excluir algo (inclusive "apague essa despesa" ou "limpe os lançamentos"), gere os itens correspondentes em "actions" e explique em "reply" que basta clicar em "Confirmar e salvar" para aplicar (toda exclusão exige confirmação e pode ser desfeita).
 3. Tipos válidos para "action":
    - { "type": "create_transaction", "kind": "EXPENSE"|"INCOME", "description": "...", "category": "Alimentação"|"Transporte"|"Moradia"|"Assinaturas"|"Educação"|"Saúde e Academia"|"Suplementos"|"Cartão de Crédito"|"Lazer"|"Reserva / Metas"|"Dízimo e Ofertas"|"Imprevistos"|"Outros"|"Salário"|"Benefício"|"13º Salário"|"Freelance"|"Reembolso"|"Rendimentos", "amount": 100, "date": "YYYY-MM-DD", "paymentMethod": "Pix"|"Débito"|"Crédito"|"Boleto"|"VR"|"VT"|"Cofrinho", "status": "PAGO"|"PENDENTE", "isPlanned": true, "isFixed": false }
    - { "type": "update_transaction", "kind": "EXPENSE"|"INCOME", "transactionId": "<id existente>", "status": "PAGO"|"PENDENTE", "amount": 100, "date": "YYYY-MM-DD", "description": "..." }
+   - { "type": "delete_transaction", "kind": "EXPENSE"|"INCOME", "transactionId": "<id existente em finance.recentTransactions>", "description": "...", "amount": 100, "date": "YYYY-MM-DD", "category": "..." }
    - { "type": "create_goal_movement", "goalId": "<id existente>", "goalName": "...", "monthKey": "YYYY-MM", "movementType": "APORTE"|"RESGATE"|"PAGAMENTO", "amount": 200, "description": "...", "paymentMethod": "Cofrinho"|"Pix" }
    - { "type": "create_weekly_task", "title": "...", "category": "ESTUDOS"|"TREINO_SAUDE"|"ESPIRITUAL"|"PLANEJAMENTO"|"ROTINA_CASA"|"TRABALHO"|"LAZER_SOCIAL", "targetCount": 1, "priority": "ALTA"|"MEDIA"|"BAIXA", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM" }
    - { "type": "toggle_habit", "habitId": "<id existente>", "habitTitle": "...", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM" }
@@ -848,6 +880,73 @@ export function buildLocalChatFallback(
   const lower = message.trim().toLowerCase();
   const actions: ProposedChatAction[] = [];
   const insights: string[] = [];
+
+  // 0. Exclusão / limpeza de lançamentos (com prévia obrigatória + Desfazer)
+  const looksLikeDelete =
+    /(apag|exclu|delet|remov|limp)/i.test(lower) &&
+    /(lan[cç]amento|despesa|gasto|receita|entrada|transa[cç]|conta|tudo|todos|todas|esse|essa|[uú]ltim)/i.test(
+      lower,
+    );
+
+  if (looksLikeDelete) {
+    const txs = ctx.finance.recentTransactions;
+    if (txs.length === 0) {
+      return {
+        reply: `Não encontrei lançamentos em ${ctx.monthLabel} para excluir.`,
+        actions: [],
+        insights: [],
+        rejectedActions: 0,
+      };
+    }
+
+    const wantsAll =
+      /(limp|todos|todas|tudo|zerar)/i.test(lower) &&
+      !/(apag.*esse|apag.*essa|[uú]ltim)/i.test(lower);
+    const onlyExpenses = /(despesa|gasto)/i.test(lower) && !/(receita|entrada)/i.test(lower);
+    const onlyIncomes = /(receita|entrada)/i.test(lower) && !/(despesa|gasto)/i.test(lower);
+
+    let candidates = txs.filter((tx) => {
+      if (onlyExpenses) return tx.kind === 'EXPENSE';
+      if (onlyIncomes) return tx.kind === 'INCOME';
+      return true;
+    });
+
+    if (!wantsAll) {
+      const matched = candidates.filter((tx) =>
+        lower.includes(tx.description.toLowerCase()),
+      );
+      candidates = matched.length > 0 ? matched : candidates.slice(0, 1);
+    }
+
+    for (const tx of candidates.slice(0, 15)) {
+      const delAct: AssistantChatAction = {
+        type: 'delete_transaction',
+        kind: tx.kind,
+        transactionId: tx.id,
+        description: tx.description,
+        amount: tx.amount,
+        date: tx.date,
+        category: tx.category,
+      };
+      actions.push({
+        id: createLocalId('act'),
+        title: defaultActionTitle(delAct),
+        rationale: `Exclusão solicitada em ${ctx.monthLabel} (reversível com Desfazer).`,
+        impact: 'alto',
+        action: delAct,
+      });
+    }
+
+    return {
+      reply:
+        actions.length === 1
+          ? `Preparei a prévia para excluir o lançamento "${candidates[0].description}" (${formatBRL(candidates[0].amount)}). Revise abaixo e clique em "Confirmar e salvar" para remover (você pode desfazer depois).`
+          : `Preparei a prévia para excluir ${actions.length} lançamentos de ${ctx.monthLabel}. Revise os itens selecionados abaixo e clique em "Confirmar e salvar" para aplicar (reversível com Desfazer).`,
+      actions,
+      insights: [`Sobra atual antes da exclusão: ${formatBRL(ctx.finance.surplus)}`],
+      rejectedActions: 0,
+    };
+  }
 
   // 1. Tenta detectar lançamento rápido (ex.: "gastei 45 uber pix", "recebi 1500 freela")
   const looksLikeEntry =
@@ -1002,7 +1101,7 @@ export function buildLocalChatFallback(
       reply: `Preparei a tarefa semanal "${title}". Confira os detalhes abaixo e clique em "Confirmar e salvar".`,
       actions,
       insights: [
-        `Weekly Tasks atual: ${formatPercent(ctx.routine.weeklyPercent)}`,
+        `Tarefas Semanais atuais: ${formatPercent(ctx.routine.weeklyPercent)}`,
       ],
       rejectedActions: 0,
     };
@@ -1119,7 +1218,7 @@ export function buildLocalChatFallback(
       reply: `Panorama de hoje (${ctx.todayDayOfWeek}, ${formatDateBR(ctx.today)}): índice combinado em ${formatPercent(r.combinedIndex)} (meta ${r.consistencyTargetPercent}%). Você tem ${openTasks.length} tarefa(s) semanal(is) aberta(s), ${pendingHabits.length} hábito(s) pendente(s) hoje e ${r.todayBlocks.length} bloco(s) na grade de hoje.`,
       actions,
       insights: [
-        `Weekly Tasks: ${formatPercent(r.weeklyPercent)} · Daily Habits: ${formatPercent(r.dailyPercent)}`,
+        `Tarefas Semanais: ${formatPercent(r.weeklyPercent)} · Hábitos Diários: ${formatPercent(r.dailyPercent)}`,
       ],
       rejectedActions: 0,
     };
@@ -1173,7 +1272,8 @@ export function buildPostActionMetadata(actions: AssistantChatAction[]): PostAct
         }
         break;
       }
-      case 'update_transaction': {
+      case 'update_transaction':
+      case 'delete_transaction': {
         linkMap.set('/finances', { href: '/finances', label: 'Ver em Financeiro' });
         followUpSet.add('Quais contas ainda estão pendentes?');
         followUpSet.add('Ver resumo financeiro do mês');
