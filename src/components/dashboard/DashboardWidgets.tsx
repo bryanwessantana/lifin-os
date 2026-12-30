@@ -1,6 +1,7 @@
 'use client';
 
 import { ChartLine, ChartPie, CreditCard, HeartPulse } from 'lucide-react';
+import { EmptyState } from '@/components/ui/EmptyState';
 import type {
   AnnualMonthPoint,
   BudgetHealth,
@@ -102,6 +103,8 @@ export function BudgetHealthWidget({
     },
   ];
 
+  const hasBudgetData = health.totalIncomes > 0 || health.totalExpenses > 0;
+
   return (
     <section
       className={cn(
@@ -135,6 +138,15 @@ export function BudgetHealthWidget({
       </div>
 
       <div className="mt-5">
+        {!hasBudgetData ? (
+          <EmptyState
+            compact
+            icon={<HeartPulse />}
+            title="Sem movimentações neste mês"
+            description="Adicione entradas ou despesas para acompanhar o comprometimento do seu orçamento."
+          />
+        ) : (
+          <>
         {chartType === 'donut' && (
           <DonutChart
             items={chartItems}
@@ -220,6 +232,8 @@ export function BudgetHealthWidget({
             </div>
           </div>
         )}
+          </>
+        )}
       </div>
     </section>
   );
@@ -280,17 +294,28 @@ export function PaymentMethodsWidget({
       </div>
 
       <div className="mt-5">
-        {chartType === 'bar' && <HorizontalBarChart items={items} />}
-        {chartType === 'donut' && (
-          <DonutChart
-            items={items}
-            centerLabel="Total Saídas"
-            centerValue={formatBRL(totalExpenses)}
+        {totalExpenses <= 0 ? (
+          <EmptyState
+            compact
+            icon={<CreditCard />}
+            title="Sem gastos registrados neste mês"
+            description="Lance despesas para visualizar a distribuição entre Débito, Crédito, VR/VT e Pix."
           />
+        ) : (
+          <>
+            {chartType === 'bar' && <HorizontalBarChart items={items} />}
+            {chartType === 'donut' && (
+              <DonutChart
+                items={items}
+                centerLabel="Total Saídas"
+                centerValue={formatBRL(totalExpenses)}
+              />
+            )}
+            {chartType === 'pie' && <PieChart items={items} />}
+            {chartType === 'radial' && <RadialChart items={items} />}
+            {chartType === 'column' && <ColumnChart items={items} />}
+          </>
         )}
-        {chartType === 'pie' && <PieChart items={items} />}
-        {chartType === 'radial' && <RadialChart items={items} />}
-        {chartType === 'column' && <ColumnChart items={items} />}
       </div>
     </section>
   );
@@ -352,9 +377,12 @@ export function CategoryAllocationWidget({
 
       <div className="mt-5">
         {topItems.length === 0 ? (
-          <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-            Sem gastos lançados neste mês.
-          </p>
+          <EmptyState
+            compact
+            icon={<ChartPie />}
+            title="Sem gastos por categoria neste mês"
+            description="Registre suas despesas para identificar onde está concentrado o seu orçamento."
+          />
         ) : (
           <>
             {chartType === 'donut' && (

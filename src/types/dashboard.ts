@@ -57,7 +57,7 @@ export interface DashboardConfig {
   widgets: DashboardWidgetsVisibility;
   chartTypes: DashboardChartPreferences;
   seriesColors?: Partial<DashboardSeriesColors>;
-  categoryColors?: Partial<Record<ExpenseCategory, string>>;
+  categoryColors?: Partial<Record<string, string>>;
 }
 
 export const DEFAULT_DASHBOARD_CONFIG: DashboardConfig = {

@@ -21,7 +21,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: {
     default: 'LiFin OS',
-    template: '%s | LiFin OS',
+    template: '%s',
   },
   description:
     'LiFin OS — Sistema pessoal de gestão financeira, metas e rotina semanal.',

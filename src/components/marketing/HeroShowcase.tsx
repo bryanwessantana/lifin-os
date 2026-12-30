@@ -37,11 +37,12 @@ type ShowcaseTabId = 'overview' | 'assistant' | 'routine';
 const SHOWCASE_TABS: Array<{
   id: ShowcaseTabId;
   label: string;
+  mobileLabel: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
-  { id: 'assistant', label: 'Assistente IA', icon: Sparkles },
-  { id: 'routine', label: 'Rotina Semanal', icon: CalendarCheck },
+  { id: 'overview', label: 'Visão Geral', mobileLabel: 'Geral', icon: LayoutDashboard },
+  { id: 'assistant', label: 'Assistente IA', mobileLabel: 'Assistente IA', icon: Sparkles },
+  { id: 'routine', label: 'Rotina Semanal', mobileLabel: 'Rotina', icon: CalendarCheck },
 ];
 
 const MONTHLY_SERIES = [
@@ -129,7 +130,7 @@ export function HeroShowcase() {
   return (
     <section
       id="produto"
-      className="relative overflow-hidden pt-12 pb-20 sm:pt-16 sm:pb-28 lg:pt-20"
+      className="relative scroll-mt-20 overflow-hidden pt-10 pb-20 sm:pt-14 sm:pb-24 md:scroll-mt-24 lg:pt-16"
     >
       {/* Fundo arquitetônico: grid sutil + glow radial */}
       <div
@@ -199,6 +200,16 @@ export function HeroShowcase() {
 
             <a
               href="#produto-showcase"
+              onClick={(e) => {
+                e.preventDefault();
+                const target = document.getElementById('produto-showcase');
+                if (target) {
+                  target.scrollIntoView({
+                    behavior: prefersReduced ? 'auto' : 'smooth',
+                    block: 'start',
+                  });
+                }
+              }}
               className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] sm:w-auto"
             >
               <span>Explorar o app</span>
@@ -231,7 +242,7 @@ export function HeroShowcase() {
           id="produto-showcase"
           ref={showcaseRef}
           style={prefersReduced ? undefined : { y: showcaseY, scale: showcaseScale }}
-          className="mt-10 scroll-mt-24 sm:mt-16"
+          className="mt-14 scroll-mt-20 sm:mt-20 md:scroll-mt-24"
         >
           <div className="overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[0_24px_70px_-24px_rgba(15,23,42,0.22)] dark:shadow-[0_28px_80px_-24px_rgba(0,0,0,0.75)]">
             {/* Barra superior estilo Linear / Raycast */}
@@ -264,7 +275,7 @@ export function HeroShowcase() {
                       aria-selected={active}
                       onClick={() => setActiveTab(tab.id)}
                       className={cn(
-                        'relative flex min-h-[36px] flex-1 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors sm:flex-initial sm:px-3 sm:text-xs',
+                        'relative flex min-h-[36px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
                         active
                           ? 'text-[var(--text-primary)]'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]',
@@ -279,12 +290,13 @@ export function HeroShowcase() {
                       )}
                       <Icon
                         className={cn(
-                          'relative z-10 h-3.5 w-3.5',
+                          'relative z-10 h-3.5 w-3.5 shrink-0',
                           active ? 'text-cyan-600 dark:text-cyan-400' : 'text-[var(--text-muted)]',
                         )}
                         aria-hidden="true"
                       />
-                      <span className="relative z-10">{tab.label}</span>
+                      <span className="relative z-10 sm:hidden">{tab.mobileLabel}</span>
+                      <span className="relative z-10 hidden sm:inline">{tab.label}</span>
                     </button>
                   );
                 })}

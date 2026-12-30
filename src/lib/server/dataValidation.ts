@@ -1232,6 +1232,110 @@ export function validatePreferencesPatch(body: unknown): ValidationResult<Prefer
     }
     rulesPatch.billingCycleDay = Math.round(n);
   }
+  if (body.customPaymentMethods !== undefined) {
+    if (!Array.isArray(body.customPaymentMethods)) {
+      return { ok: false, error: 'customPaymentMethods deve ser uma lista.' };
+    }
+    const sanitized = body.customPaymentMethods
+      .slice(0, 30)
+      .filter((item): item is Record<string, unknown> => isObj(item))
+      .map((item) => {
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        const name =
+          typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 48) : null;
+        const category = VALID_PAYMENT_METHODS.has(item.category as PaymentMethod)
+          ? (item.category as PaymentMethod)
+          : null;
+        return id && name && category ? { id, name, category } : null;
+      })
+      .filter((item): item is { id: string; name: string; category: PaymentMethod } => item !== null);
+    rulesPatch.customPaymentMethods = sanitized;
+  }
+  if (body.customCategories !== undefined) {
+    if (!Array.isArray(body.customCategories)) {
+      return { ok: false, error: 'customCategories deve ser uma lista.' };
+    }
+    const sanitized = body.customCategories
+      .slice(0, 50)
+      .filter((item): item is Record<string, unknown> => isObj(item))
+      .map((item) => {
+        const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : null;
+        const name =
+          typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 48) : null;
+        const kind = item.kind === 'INCOME' ? 'INCOME' : item.kind === 'EXPENSE' ? 'EXPENSE' : null;
+        const color =
+          typeof item.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color.trim())
+            ? item.color.trim()
+            : '#06b6d4';
+        return id && name && kind ? { id, name, kind, color } : null;
+      })
+      .filter(
+        (item): item is { id: string; name: string; kind: 'EXPENSE' | 'INCOME'; color: string } =>
+          item !== null,
+      );
+    rulesPatch.customCategories = sanitized;
+  }
+  if (body.disabledTemplateIds !== undefined) {
+    if (!Array.isArray(body.disabledTemplateIds)) {
+      return { ok: false, error: 'disabledTemplateIds deve ser uma lista.' };
+    }
+    rulesPatch.disabledTemplateIds = body.disabledTemplateIds
+      .slice(0, 100)
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => id.trim().slice(0, 80));
+  }
+  if (body.onboardingDismissed !== undefined) {
+    rulesPatch.onboardingDismissed = Boolean(body.onboardingDismissed);
+  }
+  if (body.goalYieldConfigs !== undefined) {
+    if (!isObj(body.goalYieldConfigs)) {
+      return { ok: false, error: 'goalYieldConfigs inválido.' };
+    }
+    const validIr = new Set([22.5, 20, 17.5, 15]);
+    const sanitizedYields: Record<
+      string,
+      { enabled: boolean; cdiPercent: number; cdiAnnualRate: number; irRatePercent: 22.5 | 20 | 17.5 | 15 }
+    > = {};
+    for (const [goalId, rawCfg] of Object.entries(body.goalYieldConfigs).slice(0, 100)) {
+      if (!goalId.trim() || !isObj(rawCfg)) continue;
+      const cdiPercent = Math.min(500, Math.max(0, Number(rawCfg.cdiPercent) || 100));
+      const cdiAnnualRate = Math.min(100, Math.max(0, Number(rawCfg.cdiAnnualRate) || 10.65));
+      const irRaw = Number(rawCfg.irRatePercent);
+      const irRatePercent = (validIr.has(irRaw) ? irRaw : 22.5) as 22.5 | 20 | 17.5 | 15;
+      sanitizedYields[goalId.trim().slice(0, 80)] = {
+        enabled: Boolean(rawCfg.enabled),
+        cdiPercent: Math.round(cdiPercent * 100) / 100,
+        cdiAnnualRate: Math.round(cdiAnnualRate * 100) / 100,
+        irRatePercent,
+      };
+    }
+    rulesPatch.goalYieldConfigs = sanitizedYields;
+  }
+  if (body.customPerformanceAreas !== undefined) {
+    if (!Array.isArray(body.customPerformanceAreas)) {
+      return { ok: false, error: 'customPerformanceAreas deve ser uma lista.' };
+    }
+    rulesPatch.customPerformanceAreas = Array.from(
+      new Set(
+        body.customPerformanceAreas
+          .slice(0, 40)
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .map((a) => a.trim().slice(0, 48)),
+      ),
+    );
+  }
+  if (body.performanceGoalAreaLabels !== undefined) {
+    if (!isObj(body.performanceGoalAreaLabels)) {
+      return { ok: false, error: 'performanceGoalAreaLabels inválido.' };
+    }
+    const sanitizedLabels: Record<string, string> = {};
+    for (const [k, v] of Object.entries(body.performanceGoalAreaLabels).slice(0, 120)) {
+      if (k.trim() && typeof v === 'string' && v.trim()) {
+        sanitizedLabels[k.trim().slice(0, 80)] = v.trim().slice(0, 48);
+      }
+    }
+    rulesPatch.performanceGoalAreaLabels = sanitizedLabels;
+  }
   if (Object.keys(rulesPatch).length > 0) {
     extraMeta.rules = rulesPatch;
   }

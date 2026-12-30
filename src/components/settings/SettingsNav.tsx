@@ -19,20 +19,24 @@ const NAV_GROUPS: Array<{ titleKey: I18nKey; hrefs: string[] }> = [
   },
   {
     titleKey: 'settings.group.data',
-    hrefs: ['/settings/data'],
+    hrefs: ['/settings/data', '/settings/banks'],
   },
   {
     titleKey: 'settings.group.billing',
-    hrefs: ['/settings/plan', '/settings/ai', '/settings/integrations'],
+    hrefs: ['/settings/plan', '/settings/team', '/settings/ai', '/settings/integrations'],
   },
 ];
 
 export function SettingsHydrationGate({ children }: { children: ReactNode }) {
   const { isHydrated } = useLifeOs();
-  if (!isHydrated) {
-    return <SettingsSectionSkeleton />;
-  }
-  return <>{children}</>;
+  return (
+    <>
+      {!isHydrated && <SettingsSectionSkeleton />}
+      <div className={isHydrated ? undefined : 'hidden'} aria-hidden={!isHydrated || undefined}>
+        {children}
+      </div>
+    </>
+  );
 }
 
 export function SettingsHeader() {
@@ -61,6 +65,11 @@ export function SettingsNav() {
   const activeItem =
     SETTINGS_NAV.find((item) => item.href === pathname) ?? SETTINGS_NAV[0];
   const ActiveIcon = activeItem.icon;
+
+  // Atualiza dinamicamente o título da aba conforme a sub-rota ativa de Configurações
+  useEffect(() => {
+    document.title = `${t(lang, 'settings.title')} · ${t(lang, activeItem.i18nKey)}`;
+  }, [activeItem.i18nKey, lang]);
 
   // Fecha o menu ao clicar fora ou pressionar Esc
   useEffect(() => {

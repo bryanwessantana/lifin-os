@@ -2,9 +2,6 @@
 
 import {
   AlertTriangle,
-  BellRing,
-  Bot,
-  CalendarDays,
   CheckCircle2,
   CircleDashed,
   Clock,
@@ -12,7 +9,6 @@ import {
   FlaskConical,
   Loader2,
   type LucideIcon,
-  Mail,
   PenLine,
   PlugZap,
   RefreshCw,
@@ -24,6 +20,10 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { OAuthConnectDialog, ProviderMark } from '@/components/settings/OAuthConnectDialog';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
+import {
+  IntegrationBrandLogo,
+  type IntegrationBrandId,
+} from '@/components/ui/BrandLogos';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
 import { Switch } from '@/components/ui/Switch';
@@ -53,12 +53,23 @@ import {
   type ReminderChannel,
 } from '@/types/settings';
 
-const INTEGRATION_ICONS: Record<IntegrationId, LucideIcon> = {
-  calendar: CalendarDays,
-  email: Mail,
-  reminders: BellRing,
-  ai: Bot,
-};
+function resolveProductivityBrand(
+  integrationId: IntegrationId,
+  authProvider: AuthProviderId | undefined,
+  connectedProvider: OAuthProviderId | null,
+): IntegrationBrandId {
+  const effective = connectedProvider ?? (authProvider === 'microsoft' ? 'microsoft' : 'google');
+  if (effective === 'microsoft') {
+    if (integrationId === 'calendar') return 'outlook_calendar';
+    if (integrationId === 'email') return 'outlook_mail';
+    if (integrationId === 'reminders') return 'microsoft_todo';
+    return 'microsoft';
+  }
+  if (integrationId === 'calendar') return 'google_calendar';
+  if (integrationId === 'email') return 'gmail';
+  if (integrationId === 'reminders') return 'google_tasks';
+  return 'google';
+}
 
 const STATUS_STYLES: Record<ConnectionStatus, { tone: BadgeTone; icon: LucideIcon }> = {
   disconnected: { tone: 'neutral', icon: CircleDashed },
@@ -490,7 +501,7 @@ export default function ConfiguracoesIntegracoesPage() {
 
   const renderProductivityCard = (def: IntegrationDef) => {
     const c = connections[def.id];
-    const Icon = INTEGRATION_ICONS[def.id];
+    const brandId = resolveProductivityBrand(def.id, authSession.provider, c.providerId);
     const status = STATUS_STYLES[c.status];
     const StatusIcon = status.icon;
     const usable = isUsable(c, def.id);
@@ -503,7 +514,7 @@ export default function ConfiguracoesIntegracoesPage() {
     return (
       <Card key={def.id} className="flex flex-col">
         <CardHeader
-          icon={<Icon />}
+          icon={<IntegrationBrandLogo brand={brandId} className="h-9 w-9 border-0 bg-transparent shadow-none" />}
           title={copy.title}
           description={copy.description}
           actions={
@@ -835,10 +846,72 @@ export default function ConfiguracoesIntegracoesPage() {
         </div>
       </div>
 
-      <p className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 text-xs leading-relaxed text-[var(--text-secondary)] shadow-[var(--shadow-card)]">
-        <strong className="text-[var(--text-primary)]">Sobre Conta Apple:</strong> o Sign in with Apple está disponível no{' '}
-        login apenas para identidade e privacidade de e-mail (<em>Ocultar meu e-mail</em>), pois a Apple não oferece APIs OAuth 2.0 públicas de e-mail ou agenda como Google e Microsoft 365.
-      </p>
+      {/* Seção 2: Ecossistema & Automações */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            Ecossistema &amp; Automações
+          </h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Conectores planejados para fluxo pessoal e Business
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {(
+            [
+              {
+                id: 'notion',
+                brand: 'notion' as IntegrationBrandId,
+                name: 'Notion',
+                description:
+                  'Sincronize metas, projetos, notas semanais e relatórios financeiros com suas bases no Notion.',
+              },
+              {
+                id: 'slack',
+                brand: 'slack' as IntegrationBrandId,
+                name: 'Slack',
+                description:
+                  'Receba alertas de vencimentos, aprovações de reembolso e resumo semanal direto no canal da equipe.',
+              },
+              {
+                id: 'sheets',
+                brand: 'google_sheets' as IntegrationBrandId,
+                name: 'Google Sheets / Excel',
+                description:
+                  'Exportação contínua e planilhas vivas sincronizadas para análises personalizadas e contabilidade.',
+              },
+              {
+                id: 'zapier',
+                brand: 'zapier' as IntegrationBrandId,
+                name: 'Zapier / Webhooks',
+                description:
+                  'Dispare automações em 5.000+ apps sempre que um lançamento, meta ou convite for criado no LiFin OS.',
+              },
+            ] as const
+          ).map((item) => (
+            <Card key={item.id} className="min-w-0 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <IntegrationBrandLogo brand={item.brand} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                      {item.name}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">Conector nativo</p>
+                  </div>
+                </div>
+                <Badge tone="neutral" className="shrink-0 whitespace-nowrap">
+                  Em breve
+                </Badge>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                {item.description}
+              </p>
+            </Card>
+          ))}
+        </div>
+      </div>
 
       <OAuthConnectDialog
         integrationId={dialogFor}

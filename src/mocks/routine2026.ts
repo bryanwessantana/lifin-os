@@ -34,7 +34,7 @@ export const routineCategories: Record<RoutineCategoryId, RoutineCategoryConfig>
   },
   ESTUDOS: {
     id: 'ESTUDOS',
-    label: 'Estudos (BYU / Alura)',
+    label: 'Estudos & Cursos',
     color: '#f59e0b',
     bgClass: 'bg-amber-100',
     textClass: 'text-amber-800',

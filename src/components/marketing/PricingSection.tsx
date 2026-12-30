@@ -1,19 +1,30 @@
 'use client';
 
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Check, SlidersHorizontal, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  Check,
+  SlidersHorizontal,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { BusinessPlanShowcase } from '@/components/marketing/BusinessPlanShowcase';
 import {
   EASE_EXPO,
   Reveal,
   SpotlightCard,
 } from '@/components/marketing/MotionPrimitives';
+import {
+  PERSONAL_PLAN_HIGHLIGHTS,
+  PlanComparisonTable,
+} from '@/components/plans/PlanComparisonTable';
 import { cn } from '@/lib/cn';
 import { formatBRL } from '@/lib/format';
 import {
   calculateBillingPrice,
-  FEATURE_LABELS,
   PLAN_ORDER,
   PLANS,
   type BillingCycle,
@@ -21,10 +32,15 @@ import {
 
 export function PricingSection() {
   const prefersReduced = useReducedMotion();
+  const [audience, setAudience] = useState<'personal' | 'business'>('personal');
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
 
   return (
-    <section id="precos" aria-labelledby="precos-heading" className="scroll-mt-24 py-20 sm:py-28">
+    <section
+      id="precos"
+      aria-labelledby="precos-heading"
+      className="scroll-mt-20 pt-12 pb-20 sm:pt-16 sm:pb-24 md:scroll-mt-24"
+    >
       <div className="mx-auto max-w-6xl space-y-10 px-4 sm:px-6 lg:px-8">
         <Reveal className="flex flex-col items-center justify-between gap-6 text-center md:flex-row md:items-end md:text-left">
           <div className="max-w-xl space-y-3">
@@ -38,55 +54,106 @@ export function PricingSection() {
               Planos transparentes, no seu ritmo.
             </h2>
             <p className="text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
-              Todos os planos incluem <strong className="font-semibold text-[var(--text-primary)]">14 dias grátis</strong>.
+              Todos os planos pessoais incluem{' '}
+              <strong className="font-semibold text-[var(--text-primary)]">14 dias grátis</strong>.
               A cobrança só ocorre no 15º dia — cancele antes sem pagar nada.
             </p>
           </div>
 
-          {/* Seletor Mensal / Anual com layoutId */}
-          <div
-            role="group"
-            aria-label="Ciclo de cobrança"
-            className="mx-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-2xs md:mx-0"
-          >
-            {(
-              [
-                { id: 'monthly', label: 'Mensal', badge: null },
-                { id: 'annual', label: 'Anual', badge: '-20%' },
-              ] as const
-            ).map((opt) => {
-              const active = cycle === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setCycle(opt.id)}
-                  className={cn(
-                    'relative flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors',
-                    active
-                      ? 'text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]',
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="pricing-cycle-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 rounded-lg bg-[var(--bg-subtle)]"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
-                  {opt.badge && (
-                    <span className="relative z-10 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                      {opt.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex flex-col items-center gap-2.5 sm:flex-row md:items-end">
+            {/* Alternador Pessoal (CPF) | Business (CNPJ) */}
+            <div
+              role="group"
+              aria-label="Tipo de conta"
+              className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-2xs"
+            >
+              {(
+                [
+                  { id: 'personal', label: 'Pessoal (CPF)', icon: UserRound },
+                  { id: 'business', label: 'Business (CNPJ)', icon: Building2 },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = audience === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setAudience(opt.id)}
+                    className={cn(
+                      'relative flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="pricing-audience-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-lg bg-[var(--bg-subtle)]"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Seletor Mensal / Anual com layoutId (funciona em Pessoal e Business) */}
+            <div
+              role="group"
+              aria-label="Ciclo de cobrança"
+              className="mx-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-2xs md:mx-0"
+            >
+              {(
+                [
+                  { id: 'monthly', label: 'Mensal', badge: null },
+                  { id: 'annual', label: 'Anual', badge: '-20%' },
+                ] as const
+              ).map((opt) => {
+                const active = cycle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setCycle(opt.id)}
+                    className={cn(
+                      'relative flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors',
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]',
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="pricing-cycle-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-lg bg-[var(--bg-subtle)]"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                    {opt.badge && (
+                      <span className="relative z-10 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        {opt.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </Reveal>
+
+        {audience === 'business' ? (
+          <Reveal>
+            <BusinessPlanShowcase cycle={cycle} />
+          </Reveal>
+        ) : (
+          <>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {PLAN_ORDER.map((id, idx) => {
@@ -169,27 +236,18 @@ export function PricingSection() {
                       </p>
 
                       <ul className="mt-6 flex-1 space-y-2.5 border-t border-[var(--border-subtle)] pt-5 text-sm">
-                        {plan.features.map((feature) => (
+                        {PERSONAL_PLAN_HIGHLIGHTS[id].map((item) => (
                           <li
-                            key={feature}
-                            className="flex items-center gap-2.5 text-[var(--text-primary)]"
+                            key={item}
+                            className="flex items-start gap-2.5 text-[var(--text-primary)]"
                           >
                             <Check
-                              className="h-4 w-4 shrink-0 text-emerald-500"
+                              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
                               aria-hidden="true"
                             />
-                            <span>{FEATURE_LABELS[feature]}</span>
+                            <span className="leading-snug">{item}</span>
                           </li>
                         ))}
-                        {isPopular && (
-                          <li className="flex items-center gap-2.5 text-[var(--text-primary)]">
-                            <Check
-                              className="h-4 w-4 shrink-0 text-emerald-500"
-                              aria-hidden="true"
-                            />
-                            <span>Visão geral integrada</span>
-                          </li>
-                        )}
                       </ul>
 
                       <Link
@@ -211,6 +269,11 @@ export function PricingSection() {
             );
           })}
         </div>
+
+        {/* Tabela Comparação entre planos */}
+        <Reveal delay={0.1}>
+          <PlanComparisonTable />
+        </Reveal>
 
         {/* Banner compacto para Plano Personalizado */}
         <Reveal delay={0.12}>
@@ -248,6 +311,8 @@ export function PricingSection() {
             Ative em Planos após entrar.
           </Link>
         </Reveal>
+          </>
+        )}
       </div>
     </section>
   );

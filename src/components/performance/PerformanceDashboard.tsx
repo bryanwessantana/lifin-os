@@ -1,17 +1,16 @@
 'use client';
 
-import { Sparkles } from 'lucide-react';
 import { MonthSelector } from '@/components/finance/MonthSelector';
 import { PerformanceMetricsPanel } from '@/components/metrics/RouteMetrics';
+import { VisualRoadmap } from '@/components/routine/VisualRoadmap';
+import { Card, CardContent } from '@/components/ui/Card';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { PerformancePageSkeleton } from '@/components/ui/PageSkeletons';
 import { useLifeOs } from '@/context/LifeOsContext';
 import {
   calculateConsolidatedFinancialGoals,
-  calculateMonthlySummary,
   calculatePeriodAdherenceSnapshots,
 } from '@/lib/calculations';
-import { formatBRL, formatPercent } from '@/lib/format';
 import { getMonthRecord } from '@/lib/months';
 import { ConsolidatedGoalsTable } from './ConsolidatedGoalsTable';
 import { RoutineAdherenceCard } from './RoutineAdherenceCard';
@@ -24,26 +23,33 @@ export function PerformanceDashboard() {
     performancePrefs,
     selectedMonthKey,
     updatePerformancePrefs,
-    resetFinance,
-    resetPerformance,
+    toggleRoadmapMilestone,
+    addRoadmapPhase,
+    editRoadmapPhase,
+    deleteRoadmapPhase,
+    addRoadmapMilestone,
+    editRoadmapMilestone,
+    reorderRoadmapMilestone,
+    deleteRoadmapMilestone,
+    addRoadmapSubMilestone,
+    toggleRoadmapSubMilestone,
+    deleteRoadmapSubMilestone,
   } = useLifeOs();
 
   if (!isHydrated) {
     return <PerformancePageSkeleton />;
   }
 
-  const handleResetAll = () => {
-    resetFinance();
-    resetPerformance();
-  };
-
   const currentRecord = getMonthRecord(financeData, selectedMonthKey);
-  const monthSummary = calculateMonthlySummary(currentRecord);
 
-  const adherence = calculatePeriodAdherenceSnapshots(routineData, {
-    weekly: performancePrefs.weeklyWeight,
-    daily: performancePrefs.dailyWeight,
-  });
+  const adherence = calculatePeriodAdherenceSnapshots(
+    routineData,
+    {
+      weekly: performancePrefs.weeklyWeight,
+      daily: performancePrefs.dailyWeight,
+    },
+    { referenceDate: selectedMonthKey },
+  );
 
   const consolidatedGoals = calculateConsolidatedFinancialGoals(
     financeData.goals,
@@ -58,41 +64,13 @@ export function PerformanceDashboard() {
   return (
     <PageContainer>
       <MonthSelector
-        onResetData={handleResetAll}
-        title={`Performance · ${currentRecord.label}`}
         showEmptyHint={false}
       />
 
+      {/* Evolução histórica e ritmo financeiro rumo às metas (sem duplicar KPIs de /routine) */}
       <PerformanceMetricsPanel />
 
-      {/* Síntese Executiva enxuta (sem duplicar KPIs) */}
-      <section className="flex items-start gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-xs sm:px-5">
-        <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-        <p className="text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
-          <strong className="text-[var(--text-primary)]">Resumo do Período:</strong>{' '}
-          Rotina ({routineData.weekLabel}) em{' '}
-          <strong className="font-mono text-cyan-600 dark:text-cyan-400">
-            {formatPercent(adherence.combinedIndex)}
-          </strong>{' '}
-          (meta {performancePrefs.consistencyTargetPercent}%) · Sobra de{' '}
-          {currentRecord.label} em{' '}
-          <strong
-            className={`font-mono ${
-              monthSummary.surplus >= 0
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600 dark:text-rose-400'
-            }`}
-          >
-            {formatBRL(monthSummary.surplus)}
-          </strong>{' '}
-          ·{' '}
-          <strong className="font-mono text-[var(--text-primary)]">
-            {consolidatedGoals.metCount}/{consolidatedGoals.rows.length}
-          </strong>{' '}
-          metas atingidas.
-        </p>
-      </section>
-
+      {/* Comparativo de aderência da rotina com ajuste de pesos W/D */}
       <RoutineAdherenceCard
         snapshots={adherence}
         completedWeeklyCount={completedWeeklyCount}
@@ -102,6 +80,7 @@ export function PerformanceDashboard() {
         onUpdatePrefs={updatePerformancePrefs}
       />
 
+      {/* Comparativo de metas financeiras: alcançado vs. faltante / superado */}
       <ConsolidatedGoalsTable
         summary={consolidatedGoals}
         monthlySavingsTarget={performancePrefs.monthlySavingsTarget}
@@ -109,6 +88,26 @@ export function PerformanceDashboard() {
           updatePerformancePrefs({ monthlySavingsTarget: val })
         }
       />
+
+      {/* Roadmap Visual Interativo */}
+      <Card>
+        <CardContent className="p-5 sm:p-6">
+          <VisualRoadmap
+            roadmap={routineData.roadmap}
+            onToggleMilestone={toggleRoadmapMilestone}
+            onAddPhase={addRoadmapPhase}
+            onEditPhase={editRoadmapPhase}
+            onDeletePhase={deleteRoadmapPhase}
+            onAddMilestone={addRoadmapMilestone}
+            onEditMilestone={editRoadmapMilestone}
+            onReorderMilestone={reorderRoadmapMilestone}
+            onDeleteMilestone={deleteRoadmapMilestone}
+            onAddSubMilestone={addRoadmapSubMilestone}
+            onToggleSubMilestone={toggleRoadmapSubMilestone}
+            onDeleteSubMilestone={deleteRoadmapSubMilestone}
+          />
+        </CardContent>
+      </Card>
     </PageContainer>
   );
 }

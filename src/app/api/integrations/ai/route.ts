@@ -182,7 +182,12 @@ export async function GET(request: NextRequest) {
   });
 
   return NextResponse.json(
-    { ok: true, config: dto },
+    {
+      ok: true,
+      config: dto,
+      supportsVision: dto.supportsVision,
+      visionProviderLabel: dto.visionProviderLabel,
+    },
     { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );
 }
@@ -367,7 +372,12 @@ export async function POST(request: NextRequest) {
   });
 
   return NextResponse.json(
-    { ok: true, config: dto },
+    {
+      ok: true,
+      config: dto,
+      supportsVision: dto.supportsVision,
+      visionProviderLabel: dto.visionProviderLabel,
+    },
     { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );
 }
@@ -432,7 +442,12 @@ export async function DELETE(request: NextRequest) {
   });
 
   return NextResponse.json(
-    { ok: true, config: dto },
+    {
+      ok: true,
+      config: dto,
+      supportsVision: dto.supportsVision,
+      visionProviderLabel: dto.visionProviderLabel,
+    },
     { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );
 }

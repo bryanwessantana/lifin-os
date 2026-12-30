@@ -1,206 +1,297 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
-import type { ReactNode } from 'react';
+import {
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
-import { getAvailableYears } from '@/lib/dateUtils';
-import type { MonthKey, MonthString } from '@/types/finance';
-
-const MONTHS: { code: MonthString; name: string }[] = [
-  { code: '01', name: 'Janeiro' },
-  { code: '02', name: 'Fevereiro' },
-  { code: '03', name: 'Março' },
-  { code: '04', name: 'Abril' },
-  { code: '05', name: 'Maio' },
-  { code: '06', name: 'Junho' },
-  { code: '07', name: 'Julho' },
-  { code: '08', name: 'Agosto' },
-  { code: '09', name: 'Setembro' },
-  { code: '10', name: 'Outubro' },
-  { code: '11', name: 'Novembro' },
-  { code: '12', name: 'Dezembro' },
-];
+import { cn } from '@/lib/cn';
+import { getAvailableYears, getCurrentMonthKey } from '@/lib/dateUtils';
+import {
+  buildMonthKey,
+  getMonthDataStatus,
+  getMonthRecord,
+  MONTH_CODES,
+  MONTH_SHORT_NAMES,
+  parseMonthKey,
+  shiftMonthKey,
+} from '@/lib/months';
+import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
+import type { MonthKey } from '@/types/finance';
 
 export interface MonthSelectorProps {
-  year?: number;
-  selectedMonthKey?: MonthKey;
-  availableYears?: number[];
-  onSelectYear?: (year: number) => void;
-  onSelectMonth?: (monthKey: MonthKey) => void;
   onResetData?: () => void;
   title?: string;
+  subtitle?: string;
   actions?: ReactNode;
   showEmptyHint?: boolean;
 }
 
 export function MonthSelector({
-  year,
-  selectedMonthKey: propMonthKey,
-  availableYears,
-  onSelectYear,
-  onSelectMonth: propOnSelectMonth,
   onResetData,
   title,
+  subtitle,
   actions,
   showEmptyHint = true,
 }: MonthSelectorProps) {
   const {
     financeData,
+    selectedMonthKey,
+    setSelectedMonthKey,
     accountProfile,
-    selectedMonthKey: ctxMonthKey,
-    setSelectedMonthKey: ctxSetMonthKey,
     isHydrated,
   } = useLifeOs();
 
-  const selectedMonthKey = propMonthKey ?? ctxMonthKey;
-  const onSelectMonth = propOnSelectMonth ?? ctxSetMonthKey;
+  const lang = accountProfile.language;
+  const isEn = lang === 'en';
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
 
-  const [selectedYearStr, currentMonthCode] = selectedMonthKey.split('-') as [
-    string,
-    MonthString,
-  ];
-  const displayYear = Number(selectedYearStr) || year || financeData.year;
+  const { year: selectedYear, month: selectedMonth } = parseMonthKey(selectedMonthKey);
+  const [pickerYear, setPickerYear] = useState(selectedYear);
 
-  // Evita `new Date()` durante SSR para manter hidratação 100% determinística
-  const deterministicYears = Array.from(
-    new Set([
-      financeData.year,
-      displayYear,
-      displayYear + 1,
-      ...Object.keys(financeData.months)
-        .map((k) => Number(k.split('-')[0]))
-        .filter((y) => Number.isFinite(y) && y > 1990),
-    ]),
-  ).sort((a, b) => a - b);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const popoverPresence = useAnimatedPresence(isPickerOpen, 170);
 
-  const yearsList =
-    availableYears ??
-    (isHydrated
-      ? getAvailableYears(financeData, accountProfile.timezone)
-      : deterministicYears);
+  const currentRecord = getMonthRecord(financeData, selectedMonthKey);
+  const currentStatus = getMonthDataStatus(financeData, selectedMonthKey);
+  const isEmpty = currentStatus === 'empty';
+  const currentRealMonthKey = isHydrated
+    ? getCurrentMonthKey(accountProfile.timezone)
+    : selectedMonthKey;
 
-  const currentIndex = MONTHS.findIndex((m) => m.code === currentMonthCode);
-  const currentMonthObj = MONTHS[currentIndex] ?? MONTHS[0];
+  const availableYears = isHydrated
+    ? getAvailableYears(financeData, accountProfile.timezone)
+    : [selectedYear - 1, selectedYear, selectedYear + 1];
+  const minYear = Math.min(2020, ...availableYears);
+  const maxYear = Math.max(selectedYear + 3, ...availableYears);
 
-  const handleYearChange = (nextYear: number) => {
-    if (onSelectYear) {
-      onSelectYear(nextYear);
-    } else {
-      onSelectMonth(`${nextYear}-${currentMonthCode}`);
+  useEffect(() => {
+    if (!isPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setIsPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isPickerOpen]);
+
+  const togglePicker = () => {
+    if (!isPickerOpen) {
+      setPickerYear(selectedYear);
     }
+    setIsPickerOpen((prev) => !prev);
   };
 
-  const handlePrev = () => {
-    if (currentIndex > 0) {
-      onSelectMonth(`${displayYear}-${MONTHS[currentIndex - 1].code}`);
-    } else {
-      onSelectMonth(`${displayYear - 1}-12`);
-    }
+  const handleSelectMonth = (mk: MonthKey) => {
+    setSelectedMonthKey(mk);
+    setIsPickerOpen(false);
   };
 
-  const handleNext = () => {
-    if (currentIndex < MONTHS.length - 1) {
-      onSelectMonth(`${displayYear}-${MONTHS[currentIndex + 1].code}`);
-    } else {
-      onSelectMonth(`${displayYear + 1}-01`);
+  const handleReset = () => {
+    if (!onResetData) return;
+    if (!confirmReset) {
+      setConfirmReset(true);
+      setTimeout(() => setConfirmReset(false), 3500);
+      return;
     }
+    onResetData();
+    setConfirmReset(false);
   };
-
-  const monthRec = financeData.months[selectedMonthKey];
-  const isMonthEmpty =
-    showEmptyHint &&
-    (!monthRec ||
-      (monthRec.incomes.length === 0 && monthRec.expenses.length === 0));
 
   return (
-    <div className="space-y-2">
+    <section className="space-y-2.5">
       <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-[var(--shadow-card)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
-            {title ?? `${currentMonthObj.name} ${displayYear}`}
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-[5.5rem] shrink-0 sm:w-24">
-            <Select
-              aria-label="Selecionar ano"
-              selectSize="sm"
-              value={displayYear}
-              onChange={(e) => handleYearChange(Number(e.target.value))}
-              className="h-10 font-mono font-medium sm:h-9"
-            >
-              {yearsList.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="flex h-10 flex-1 items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 sm:h-9 sm:flex-none">
+        {/* Esquerda: seletor clicável único de Mês/Ano com setas discretas */}
+        <div ref={pickerRef} className="relative flex min-w-0 flex-col gap-0.5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={handlePrev}
+              onClick={() => setSelectedMonthKey(shiftMonthKey(selectedMonthKey, -1))}
               aria-label="Mês anterior"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7"
+              title="Mês anterior"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            <select
-              aria-label="Selecionar mês"
-              value={currentMonthCode}
-              onChange={(e) =>
-                onSelectMonth(`${displayYear}-${e.target.value as MonthString}`)
-              }
-              className="min-w-0 flex-1 cursor-pointer bg-transparent px-2 py-1 text-center text-xs font-medium text-[var(--text-primary)] focus:outline-none sm:flex-none sm:px-2.5 sm:text-left"
+            <button
+              type="button"
+              onClick={togglePicker}
+              aria-expanded={isPickerOpen}
+              aria-haspopup="dialog"
+              aria-label={`Selecionar mês e ano (${title ?? currentRecord.label})`}
+              className="group inline-flex min-h-[38px] min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1 text-left transition-colors hover:bg-[var(--bg-elevated)]"
             >
-              {MONTHS.map((m) => (
-                <option
-                  key={m.code}
-                  value={m.code}
-                  className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                >
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              <CalendarDays
+                className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400"
+                aria-hidden="true"
+              />
+              <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                {title ?? currentRecord.label}
+              </h1>
+              <ChevronDown
+                className={cn(
+                  'h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 group-hover:text-[var(--text-primary)]',
+                  isPickerOpen && 'rotate-180 text-[var(--text-primary)]',
+                )}
+                aria-hidden="true"
+              />
+            </button>
 
             <button
               type="button"
-              onClick={handleNext}
+              onClick={() => setSelectedMonthKey(shiftMonthKey(selectedMonthKey, 1))}
               aria-label="Próximo mês"
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] sm:h-7 sm:w-7"
+              title="Próximo mês"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
+          {subtitle && (
+            <p className="pl-11 text-xs text-[var(--text-muted)]">{subtitle}</p>
+          )}
+
+          {/* Popover de escolha rápida de Ano e Mês */}
+          {popoverPresence.shouldRender && (
+            <div
+              role="dialog"
+              aria-label="Escolher mês e ano"
+              className={cn(
+                'absolute left-0 top-[calc(100%+0.5rem)] z-40 w-[290px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-[var(--shadow-elevated)]',
+                'origin-top-left transition-[opacity,transform] duration-[170ms] ease-[cubic-bezier(0.16,1,0.3,1)]',
+                popoverPresence.isVisible
+                  ? 'translate-y-0 scale-100 opacity-100'
+                  : 'pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0',
+              )}
+            >
+              {/* Seletor de Ano */}
+              <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                <button
+                  type="button"
+                  disabled={pickerYear <= minYear}
+                  onClick={() => setPickerYear((y) => Math.max(minYear, y - 1))}
+                  aria-label="Ano anterior"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <span className="font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                  {pickerYear}
+                </span>
+                <button
+                  type="button"
+                  disabled={pickerYear >= maxYear}
+                  onClick={() => setPickerYear((y) => Math.min(maxYear, y + 1))}
+                  aria-label="Próximo ano"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                >
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Grade 3x4 de Meses */}
+              <div className="grid grid-cols-3 gap-1.5">
+                {MONTH_CODES.map((code, idx) => {
+                  const monthNum = idx + 1;
+                  const shortName = MONTH_SHORT_NAMES[code];
+                  const mk = buildMonthKey(pickerYear, monthNum);
+                  const isSelected = pickerYear === selectedYear && monthNum === selectedMonth;
+                  const isTodayMonth = mk === currentRealMonthKey;
+                  const status = getMonthDataStatus(financeData, mk);
+
+                  return (
+                    <button
+                      key={mk}
+                      type="button"
+                      onClick={() => handleSelectMonth(mk)}
+                      className={cn(
+                        'relative flex h-10 cursor-pointer flex-col items-center justify-center rounded-xl text-xs font-medium transition-colors',
+                        isSelected
+                          ? 'bg-[#111827] font-semibold text-white dark:bg-cyan-500 dark:text-slate-950'
+                          : isTodayMonth
+                            ? 'border border-cyan-500/40 bg-cyan-500/8 text-[var(--text-primary)] hover:bg-cyan-500/15'
+                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
+                      )}
+                    >
+                      <span>{shortName}</span>
+                      {status !== 'empty' && (
+                        <span
+                          className={cn(
+                            'mt-0.5 h-1 w-1 rounded-full',
+                            isSelected
+                              ? 'bg-white/80 dark:bg-slate-950/75'
+                              : status === 'filled'
+                                ? 'bg-emerald-500'
+                                : 'bg-cyan-500',
+                          )}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedMonthKey !== currentRealMonthKey && (
+                <div className="mt-3 border-t border-[var(--border-subtle)] pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectMonth(currentRealMonthKey)}
+                    className="flex h-8 w-full cursor-pointer items-center justify-center rounded-lg text-xs font-medium text-cyan-700 transition-colors hover:bg-cyan-500/10 dark:text-cyan-400"
+                  >
+                    {isEn ? 'Go to current month' : 'Ir para o mês atual'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Direita: apenas botões de ação (Personalizar, Ver Metas, Restaurar) */}
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {actions}
 
           {onResetData && (
             <Button
-              variant="ghost"
+              variant={confirmReset ? 'danger' : 'ghost'}
               size="sm"
-              onClick={onResetData}
-              title="Restaurar dados iniciais"
-              className="h-10 sm:h-9"
+              onClick={handleReset}
+              className="h-9"
               icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              <span className="hidden sm:inline">Restaurar</span>
+              {confirmReset
+                ? isEn
+                  ? 'Confirm reset'
+                  : 'Confirmar reset'
+                : isEn
+                  ? 'Restore'
+                  : 'Restaurar'}
             </Button>
           )}
         </div>
       </div>
 
-      {isMonthEmpty && (
+      {showEmptyHint && isEmpty && (
         <p className="px-1 text-xs text-[var(--text-muted)]">
-          Nenhum lançamento registrado em {currentMonthObj.name} {displayYear} ainda.
+          Nenhum lançamento registrado em {currentRecord.label} ainda.
         </p>
       )}
-    </div>
+    </section>
   );
 }

@@ -223,13 +223,13 @@ export function calculateGoalProgress(goal: FinancialGoal): GoalProgress {
   );
   const accumulated = Math.max(0, rawBalance);
   const targetAmount = Math.max(0, goal.targetAmount);
+  const hasTarget = targetAmount > 0;
   const remaining = roundCurrency(Math.max(0, targetAmount - accumulated));
-  const differenceFromTarget = roundCurrency(accumulated - targetAmount);
+  const differenceFromTarget = hasTarget ? roundCurrency(accumulated - targetAmount) : 0;
 
-  const percentAchieved =
-    targetAmount > 0
-      ? Math.min(100, Math.max(0, roundPercent((accumulated / targetAmount) * 100)))
-      : 100;
+  const percentAchieved = hasTarget
+    ? Math.min(100, Math.max(0, roundPercent((accumulated / targetAmount) * 100)))
+    : 0;
 
   return {
     goalId: goal.id,
@@ -243,7 +243,7 @@ export function calculateGoalProgress(goal: FinancialGoal): GoalProgress {
     remaining,
     percentAchieved,
     differenceFromTarget,
-    isGoalMet: accumulated >= targetAmount,
+    isGoalMet: hasTarget && accumulated >= targetAmount,
   };
 }
 
@@ -639,6 +639,7 @@ export interface ConsolidatedGoalRow {
   name: string;
   subtitle: string;
   kind: 'GOAL' | 'MONTHLY_SURPLUS';
+  hasTarget: boolean;
   planned: number;
   achieved: number;
   percentAchieved: number;
@@ -670,43 +671,45 @@ export function calculateConsolidatedFinancialGoals(
 ): ConsolidatedFinancialSummary {
   const monthSummary = calculateMonthlySummary(monthRecord);
   const safeMonthlyTarget = Math.max(0, monthlySavingsTarget);
-  const monthlySurplusPercent =
-    safeMonthlyTarget > 0
-      ? Math.min(100, Math.max(0, roundPercent((monthSummary.surplus / safeMonthlyTarget) * 100)))
-      : monthSummary.surplus >= 0
-        ? 100
-        : 0;
+  const hasMonthlyTarget = safeMonthlyTarget > 0;
+  const monthlySurplusPercent = hasMonthlyTarget
+    ? Math.min(100, Math.max(0, roundPercent((monthSummary.surplus / safeMonthlyTarget) * 100)))
+    : 0;
 
   const monthlyRow: ConsolidatedGoalRow = {
     id: `surplus-${monthRecord.monthKey}`,
     name: `Meta de Sobra (${monthRecord.label})`,
     subtitle: 'Fluxo Mensal (Entradas − Saídas)',
     kind: 'MONTHLY_SURPLUS',
+    hasTarget: hasMonthlyTarget,
     planned: roundCurrency(safeMonthlyTarget),
     achieved: monthSummary.surplus,
     percentAchieved: monthlySurplusPercent,
-    difference: roundCurrency(monthSummary.surplus - safeMonthlyTarget),
-    isMet: monthSummary.surplus >= safeMonthlyTarget,
+    difference: hasMonthlyTarget ? roundCurrency(monthSummary.surplus - safeMonthlyTarget) : 0,
+    isMet: hasMonthlyTarget && monthSummary.surplus >= safeMonthlyTarget,
   };
 
   const goalRows: ConsolidatedGoalRow[] = goals.map((goal) => {
     const progress = calculateGoalProgress(goal);
+    const hasTarget = progress.targetAmount > 0;
     return {
       id: goal.id,
       name: goal.name,
       subtitle: `${goal.category} (Acumulado)`,
       kind: 'GOAL',
+      hasTarget,
       planned: progress.targetAmount,
       achieved: progress.accumulated,
       percentAchieved: progress.percentAchieved,
       difference: progress.differenceFromTarget,
-      isMet: progress.isGoalMet,
+      isMet: hasTarget && progress.isGoalMet,
     };
   });
 
   const rows = [monthlyRow, ...goalRows];
-  const metCount = goalRows.filter((r) => r.isMet).length;
-  const unmetCount = goalRows.length - metCount;
+  const targetedGoalRows = goalRows.filter((r) => r.hasTarget);
+  const metCount = targetedGoalRows.filter((r) => r.isMet).length;
+  const unmetCount = targetedGoalRows.length - metCount;
   const totalPlanned = roundCurrency(
     goalRows.reduce((sum, r) => sum + Math.max(0, r.planned), 0),
   );
@@ -716,8 +719,9 @@ export function calculateConsolidatedFinancialGoals(
   const overallPercent =
     totalPlanned > 0
       ? Math.min(100, Math.max(0, roundPercent((totalAchieved / totalPlanned) * 100)))
-      : 100;
-  const overallDifference = roundCurrency(totalAchieved - totalPlanned);
+      : 0;
+  const overallDifference =
+    totalPlanned > 0 ? roundCurrency(totalAchieved - totalPlanned) : 0;
 
   return {
     rows,
@@ -747,13 +751,35 @@ export interface PeriodAdherenceSnapshots {
   annualPercent: number;
 }
 
+export interface PeriodAdherenceOptions {
+  /** Data ISO (YYYY-MM-DD) ou MonthKey (YYYY-MM) de referência para determinar o trimestre atual. */
+  referenceDate?: string;
+  /** Trimestre atual explícito (1..4). Quando informado, tem prioridade sobre referenceDate. */
+  currentQuarter?: 1 | 2 | 3 | 4;
+}
+
+function detectQuarterFromRoadmapPhase(phase: string, period: string): 1 | 2 | 3 | 4 | null {
+  const combined = `${phase} ${period}`;
+  const explicitMatch = combined.match(/\bQ([1-4])\b/i);
+  if (explicitMatch) {
+    return Number(explicitMatch[1]) as 1 | 2 | 3 | 4;
+  }
+  const lower = combined.toLowerCase();
+  if (/\b(jan|fev|feb|mar)\b/.test(lower)) return 1;
+  if (/\b(abr|apr|mai|may|jun)\b/.test(lower)) return 2;
+  if (/\b(jul|ago|aug|set|sep)\b/.test(lower)) return 3;
+  if (/\b(out|oct|nov|dez|dec)\b/.test(lower)) return 4;
+  return null;
+}
+
 /**
  * Calcula aderência combinada da semana com pesos customizáveis e
- * consolida visões semanal, trimestral, semestral e anual a partir da rotina e roadmap.
+ * consolida visões semanal, trimestral (Q1–Q4), semestral e anual a partir da rotina e roadmap.
  */
 export function calculatePeriodAdherenceSnapshots(
   routineData: RoutineWeekData,
   weights: { weekly: number; daily: number } = { weekly: 50, daily: 50 },
+  options?: PeriodAdherenceOptions,
 ): PeriodAdherenceSnapshots {
   const weeklyPercent = calculateWeeklyTasksPercent(routineData.weeklyTasks);
   const dailyPercent = calculateDailyTasksWeeklyAverage(routineData.dailyTasks);
@@ -774,14 +800,34 @@ export function calculatePeriodAdherenceSnapshots(
     };
   });
 
-  // Série trimestral (Q1-Q4): usa histórico real de semanas quando disponível,
-  // com fallback seguro para o roadmap / índice atual.
-  const historyEntries = Object.values(routineData.weekHistory ?? {});
-  const quarterBuckets: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [] };
+  // Determina o trimestre atual (1..4) e ano de referência
+  let referenceYear: number | null = null;
+  let currentQuarter: 1 | 2 | 3 | 4;
+  if (options?.currentQuarter) {
+    currentQuarter = options.currentQuarter;
+  } else if (options?.referenceDate && /^\d{4}-\d{2}/.test(options.referenceDate)) {
+    referenceYear = Number(options.referenceDate.slice(0, 4));
+    const refMonth = Math.min(12, Math.max(1, Number(options.referenceDate.slice(5, 7)) || 1));
+    currentQuarter = Math.ceil(refMonth / 3) as 1 | 2 | 3 | 4;
+  } else {
+    const now = new Date();
+    referenceYear = now.getFullYear();
+    currentQuarter = Math.ceil((now.getMonth() + 1) / 3) as 1 | 2 | 3 | 4;
+  }
+
+  // Série trimestral (Q1-Q4): sempre usa rótulos Q1, Q2, Q3, Q4.
+  // Exibe apenas até o quarter atual, exceto se já houver dados reportados ou planejados em quarters futuros.
+  const allHistoryEntries = Object.values(routineData.weekHistory ?? {});
+  const historyEntries =
+    referenceYear !== null
+      ? allHistoryEntries.filter((snap) => Number(snap.weekStartDate.slice(0, 4)) === referenceYear)
+      : allHistoryEntries;
+
+  const quarterBuckets: Record<1 | 2 | 3 | 4, number[]> = { 1: [], 2: [], 3: [], 4: [] };
   for (const snap of historyEntries) {
     const monthNum = Number(snap.weekStartDate.slice(5, 7));
     if (monthNum >= 1 && monthNum <= 12) {
-      const q = Math.ceil(monthNum / 3);
+      const q = Math.ceil(monthNum / 3) as 1 | 2 | 3 | 4;
       const snapCombined = calculateCombinedWeeklyIndex(
         snap.weeklyPercent,
         snap.dailyPercent,
@@ -791,49 +837,52 @@ export function calculatePeriodAdherenceSnapshots(
     }
   }
 
-  const hasHistory = historyEntries.length > 0;
-  const quarterlySeries: AdherencePeriodPoint[] =
-    routineData.roadmap.length > 0
-      ? routineData.roadmap.map((phase, idx, arr) => {
-          const bucket = quarterBuckets[idx + 1] ?? [];
-          if (hasHistory && bucket.length > 0) {
-            const avgQ = roundPercent(
-              bucket.reduce((s, v) => s + v, 0) / bucket.length,
-            );
-            return {
-              label: phase.phase,
-              percent: avgQ,
-            };
-          }
-          const totalMs = phase.milestones.length;
-          const doneMs = phase.milestones.filter((m) => m.completed).length;
-          const milestonePct =
-            totalMs > 0 ? roundPercent((doneMs / totalMs) * 100) : combinedIndex;
-          // No último trimestre em curso, pondera marcos com o índice combinado atual
-          const pct =
-            idx === arr.length - 1
-              ? roundPercent((milestonePct + combinedIndex) / 2)
-              : milestonePct;
-          return {
-            label: phase.phase,
-            percent: pct,
-          };
-        })
-      : hasHistory
-        ? ([1, 2, 3, 4] as const)
-            .filter((q) => quarterBuckets[q].length > 0)
-            .map((q) => ({
-              label: `Q${q}`,
-              percent: roundPercent(
-                quarterBuckets[q].reduce((s, v) => s + v, 0) /
-                  quarterBuckets[q].length,
-              ),
-            }))
-        : [{ label: 'Q1–Q4', percent: combinedIndex }];
+  const roadmapByQuarter: Record<1 | 2 | 3 | 4, { total: number; done: number }> = {
+    1: { total: 0, done: 0 },
+    2: { total: 0, done: 0 },
+    3: { total: 0, done: 0 },
+    4: { total: 0, done: 0 },
+  };
+  for (const phase of routineData.roadmap) {
+    const q = detectQuarterFromRoadmapPhase(phase.phase, phase.period);
+    if (!q || phase.milestones.length === 0) continue;
+    roadmapByQuarter[q].total += phase.milestones.length;
+    roadmapByQuarter[q].done += phase.milestones.filter((m) => m.completed).length;
+  }
+
+  const hasDataInQuarter = (q: 1 | 2 | 3 | 4): boolean =>
+    quarterBuckets[q].length > 0 || roadmapByQuarter[q].total > 0;
+
+  const hasFutureQuarterData = ([1, 2, 3, 4] as const).some(
+    (q) => q > currentQuarter && hasDataInQuarter(q),
+  );
+
+  const visibleQuarters: Array<1 | 2 | 3 | 4> = hasFutureQuarterData
+    ? [1, 2, 3, 4]
+    : ([1, 2, 3, 4] as const).filter((q) => q <= currentQuarter);
+
+  const quarterlySeries: AdherencePeriodPoint[] = visibleQuarters.map((q) => {
+    const bucket = quarterBuckets[q];
+    if (bucket.length > 0) {
+      const avgQ = roundPercent(bucket.reduce((s, v) => s + v, 0) / bucket.length);
+      return { label: `Q${q}`, percent: avgQ };
+    }
+    const rm = roadmapByQuarter[q];
+    if (rm.total > 0) {
+      const milestonePct = roundPercent((rm.done / rm.total) * 100);
+      const pct =
+        q === currentQuarter ? roundPercent((milestonePct + combinedIndex) / 2) : milestonePct;
+      return { label: `Q${q}`, percent: pct };
+    }
+    return {
+      label: `Q${q}`,
+      percent: q === currentQuarter ? combinedIndex : 0,
+    };
+  });
 
   // Série semestral (S1 e S2)
-  const firstHalf = quarterlySeries.slice(0, 2);
-  const secondHalf = quarterlySeries.slice(2);
+  const firstHalf = quarterlySeries.filter((p) => p.label === 'Q1' || p.label === 'Q2');
+  const secondHalf = quarterlySeries.filter((p) => p.label === 'Q3' || p.label === 'Q4');
   const avg = (pts: AdherencePeriodPoint[]) =>
     pts.length > 0
       ? roundPercent(pts.reduce((s, p) => s + p.percent, 0) / pts.length)

@@ -1,9 +1,14 @@
+import type { Metadata } from 'next';
 import {
   SettingsHeader,
   SettingsHydrationGate,
   SettingsNav,
 } from '@/components/settings/SettingsNav';
 import { PageContainer } from '@/components/ui/PageContainer';
+
+export const metadata: Metadata = {
+  title: 'Configurações · Conta & Perfil',
+};
 
 export default function ConfiguracoesLayout({ children }: { children: React.ReactNode }) {
   return (

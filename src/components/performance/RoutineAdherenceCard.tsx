@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/Tabs';
+import { useLifeOs } from '@/context/LifeOsContext';
 import type {
   AdherencePeriodPoint,
   PeriodAdherenceSnapshots,
@@ -40,6 +41,8 @@ export function RoutineAdherenceCard({
   prefs,
   onUpdatePrefs,
 }: RoutineAdherenceCardProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const [horizon, setHorizon] = useState<HorizonTab>('SEMANAL');
 
   const target = prefs.consistencyTargetPercent;
@@ -59,8 +62,12 @@ export function RoutineAdherenceCard({
     <Card>
       <CardHeader
         icon={<Activity />}
-        title="Aderência da Rotina no Período"
-        description="Comparativo entre Weekly Tasks, Daily Tasks (Seg–Dom), Índice Combinado e meta de constância."
+        title={isEn ? 'Routine Adherence in Period' : 'Aderência da Rotina no Período'}
+        description={
+          isEn
+            ? 'Comparison between Weekly Tasks, Daily Habits, Combined Index, and consistency target.'
+            : 'Comparativo entre Tarefas Semanais, Hábitos Diários, Índice Combinado e meta de constância.'
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
@@ -91,11 +98,11 @@ export function RoutineAdherenceCard({
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap">
-                W/D
+                {isEn ? 'W/D' : 'Pesos'}
               </span>
               <div
                 role="group"
-                aria-label="Pesos Semanal vs. Diário (W/D)"
+                aria-label={isEn ? 'Weekly vs. Daily weights' : 'Pesos Tarefas vs. Hábitos'}
                 className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1"
               >
                 {WEIGHT_PRESETS.map((preset) => {
@@ -135,7 +142,9 @@ export function RoutineAdherenceCard({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div className="rounded-xl bg-[var(--bg-elevated)] p-4">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Weekly Tasks ({prefs.weeklyWeight}%)</span>
+              <span>
+                {isEn ? 'Weekly Tasks' : 'Tarefas Semanais'} ({prefs.weeklyWeight}%)
+              </span>
               <span>
                 {completedWeeklyCount} de {totalWeeklyCount}
               </span>
@@ -153,8 +162,12 @@ export function RoutineAdherenceCard({
 
           <div className="rounded-xl bg-[var(--bg-elevated)] p-4">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Daily Tasks Seg–Dom ({prefs.dailyWeight}%)</span>
-              <span>{habitsCount} hábitos</span>
+              <span>
+                {isEn ? 'Daily Habits' : 'Hábitos Diários'} ({prefs.dailyWeight}%)
+              </span>
+              <span>
+                {habitsCount} {habitsCount === 1 ? 'hábito' : 'hábitos'}
+              </span>
             </div>
             <p className="mt-2 font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
               {formatPercent(snapshots.dailyPercent)}

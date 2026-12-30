@@ -5,9 +5,11 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GROQ_MODEL,
   DEFAULT_OPENROUTER_MODEL,
+  executeVisionChatWithFallback,
   maskApiKey,
   requestAiSuggestions,
   resolveManagedServerConfig,
+  resolveVisionCapabilityStatus,
   serializeAiConfigResponse,
   validateAiConfigPost,
 } from './server/aiConfig';
@@ -16,14 +18,17 @@ import {
   filterActiveChatModels,
   getModelCacheEntry,
   invalidateModelCache,
+  promoteFallbackVisionModelInCache,
   rankChatModels,
   resolveActiveModel,
+  resolveVisionModel,
 } from './server/aiModelRegistry';
 import {
   AI_PROVIDERS,
   detectProviderFromApiKey,
   getAiProviderAdapter,
   getAllAiProviderAdapters,
+  resolveVisionFallbackProviders,
   type AiModelInfo,
 } from './server/aiProviders';
 
@@ -519,5 +524,288 @@ describe('Descoberta Dinâmica de Modelos, Cache 24h e Fallback Automático (aiM
     assert.equal(result.modelUsed, 'qwen/qwen3-32b');
     assert.equal(result.proposals.length, 1);
     assert.equal(getModelCacheEntry('groq')?.activeModel, 'qwen/qwen3-32b');
+  });
+
+  it('descobre dinamicamente modelos de visão da Groq priorizando llama-4-scout, suporta env override e promove fallback no cache', async () => {
+    let listCalls = 0;
+    const fakeFetch = (async () => {
+      listCalls += 1;
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: 'llama-3.3-70b-versatile', active: true },
+            { id: 'meta-llama/llama-4-maverick-17b-128e-instruct', active: true },
+            { id: 'meta-llama/llama-4-scout-17b-16e-instruct', active: true },
+            { id: 'whisper-large-v3-turbo', active: true },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const t0 = Date.parse('2026-12-30T15:00:00Z');
+    const resolved = await resolveVisionModel({
+      provider: 'groq',
+      apiKey: 'gsk_visionTestKey1234567890',
+      envVisionModel: '',
+      nowMs: t0,
+      fetchImpl: fakeFetch,
+    });
+    assert.equal(resolved.model, 'meta-llama/llama-4-scout-17b-16e-instruct');
+    assert.equal(resolved.source, 'fetched');
+    assert.equal(listCalls, 1);
+    assert.equal(
+      getModelCacheEntry('groq', t0)?.activeVisionModel,
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    );
+
+    // Override explícito via env (GROQ_VISION_MODEL)
+    const fromEnv = await resolveVisionModel({
+      provider: 'groq',
+      apiKey: 'gsk_visionTestKey1234567890',
+      envVisionModel: 'meta-llama/llama-4-scout-custom',
+      nowMs: t0 + 1000,
+      fetchImpl: fakeFetch,
+    });
+    assert.equal(fromEnv.model, 'meta-llama/llama-4-scout-custom');
+    assert.equal(fromEnv.source, 'override');
+
+    // Simula 404 do modelo principal e promoção do modelo alternativo no cache de 24h
+    promoteFallbackVisionModelInCache(
+      'groq',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'qwen/qwen2.5-vl-32b-instruct',
+      t0 + 2000,
+    );
+    const afterPromotion = await resolveVisionModel({
+      provider: 'groq',
+      apiKey: 'gsk_visionTestKey1234567890',
+      envVisionModel: '',
+      nowMs: t0 + 3000,
+      fetchImpl: fakeFetch,
+    });
+    assert.equal(afterPromotion.model, 'qwen/qwen2.5-vl-32b-instruct');
+    assert.equal(afterPromotion.source, 'cache');
+    assert.equal(listCalls, 1, 'deve reaproveitar o novo modelo de visão promovido no cache');
+  });
+
+  it('trata com segurança cache legado sem rankedVisionModelIds sem lançar TypeError', async () => {
+    const t0 = Date.parse('2026-12-30T18:00:00Z');
+    const globalRef = globalThis as typeof globalThis & {
+      __lifinAiModelCache?: Map<string, Record<string, unknown>>;
+    };
+    globalRef.__lifinAiModelCache?.set('groq', {
+      provider: 'groq',
+      models: [
+        { id: 'llama-3.3-70b-versatile', provider: 'groq', active: true },
+        { id: 'meta-llama/llama-4-scout-17b-16e-instruct', provider: 'groq', active: true },
+      ],
+      rankedModelIds: ['llama-3.3-70b-versatile'],
+      activeModel: 'llama-3.3-70b-versatile',
+      updatedAt: new Date(t0).toISOString(),
+      expiresAtMs: t0 + MODEL_CACHE_TTL_MS,
+      // rankedVisionModelIds e activeVisionModel propositalmente ausentes (cache legado)
+    });
+
+    const normalized = getModelCacheEntry('groq', t0 + 1000);
+    assert.ok(normalized);
+    assert.deepEqual(normalized.rankedVisionModelIds, [
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    ]);
+
+    const resolved = await resolveVisionModel({
+      provider: 'groq',
+      apiKey: 'gsk_legacyCacheTest123456',
+      envVisionModel: '',
+      nowMs: t0 + 2000,
+    });
+    assert.equal(resolved.model, 'meta-llama/llama-4-scout-17b-16e-instruct');
+    assert.equal(resolved.source, 'cache');
+
+    // Cache legado vazio (sem modelos de visão) cai no fallback estático sem erro
+    globalRef.__lifinAiModelCache?.set('groq', {
+      provider: 'groq',
+      models: [{ id: 'llama-3.3-70b-versatile', provider: 'groq', active: true }],
+      rankedModelIds: ['llama-3.3-70b-versatile'],
+      activeModel: 'llama-3.3-70b-versatile',
+      updatedAt: new Date(t0).toISOString(),
+      expiresAtMs: t0 + MODEL_CACHE_TTL_MS,
+    });
+    const fallbackResolved = await resolveVisionModel({
+      provider: 'groq',
+      apiKey: 'gsk_legacyCacheTest123456',
+      envVisionModel: '',
+      nowMs: t0 + 3000,
+    });
+    assert.equal(fallbackResolved.model, 'meta-llama/llama-4-scout-17b-16e-instruct');
+    assert.equal(fallbackResolved.source, 'fallback');
+  });
+
+  it('faz fallback automático entre provedores com visão (Gemini → OpenRouter → Claude) quando a Groq não tem visão', async () => {
+    const ordered = resolveVisionFallbackProviders({
+      excludeProviders: ['groq'],
+      env: {
+        GROQ_API_KEY: 'gsk_only_text_123456',
+        ANTHROPIC_API_KEY: 'sk-ant-api03-claude123456',
+        OPENROUTER_API_KEY: 'sk-or-v1-openrouter123456',
+        GEMINI_API_KEY: 'AIzaSyGeminiKey123456',
+      },
+    });
+    assert.deepEqual(
+      ordered.map((c) => c.provider),
+      ['gemini', 'openrouter', 'anthropic'],
+    );
+
+    const calledUrls: string[] = [];
+    const fakeFetch = (async (url: string) => {
+      const target = String(url);
+      calledUrls.push(target);
+
+      // Groq retorna apenas modelos de texto (nenhum de visão)
+      if (target.includes('api.groq.com/openai/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: 'llama-3.3-70b-versatile', active: true }],
+          }),
+          { status: 200 },
+        );
+      }
+
+      // Gemini retorna lista e responde à imagem com sucesso
+      if (target.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'models/gemini-2.5-flash',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (target.includes(':generateContent')) {
+        return new Response(
+          JSON.stringify({
+            modelVersion: 'gemini-2.5-flash',
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        reply: 'Comprovante lido via Gemini.',
+                        actions: [],
+                        insights: [],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: { message: 'model not found' } }), {
+        status: 404,
+      });
+    }) as typeof fetch;
+
+    const outcome = await executeVisionChatWithFallback({
+      primaryProvider: 'groq',
+      primaryApiKey: 'gsk_only_text_123456',
+      systemPrompt: 'sys',
+      userPrompt: 'analise o recibo',
+      image: { base64: 'AAAA', mimeType: 'image/jpeg' },
+      env: {
+        GROQ_API_KEY: 'gsk_only_text_123456',
+        GEMINI_API_KEY: 'AIzaSyGeminiKey123456',
+      },
+      fetchImpl: fakeFetch,
+    });
+
+    assert.equal(outcome.ok, true);
+    if (outcome.ok) {
+      assert.equal(outcome.provider, 'gemini');
+      assert.equal(outcome.model, 'gemini-2.5-flash');
+      assert.equal(outcome.fallbackUsed, true);
+      assert.equal(outcome.fallbackFromProvider, 'groq');
+    }
+    // Confirma que a Groq manteve seu modelo de texto intacto no cache
+    assert.equal(getModelCacheEntry('groq')?.activeModel, 'llama-3.3-70b-versatile');
+
+    // Quando nenhum provedor com visão está configurado e a Groq retorna 404, retorna ok: false limpo
+    invalidateModelCache();
+    const noVisionFetch = (async (url: string) => {
+      if (String(url).includes('/models')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'llama-3.3-70b-versatile', active: true }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'model_not_found',
+            message: 'The model meta-llama/llama-4-scout-17b-16e-instruct does not exist',
+          },
+        }),
+        { status: 404 },
+      );
+    }) as typeof fetch;
+
+    const failed = await executeVisionChatWithFallback({
+      primaryProvider: 'groq',
+      primaryApiKey: 'gsk_only_text_123456',
+      systemPrompt: 'sys',
+      userPrompt: 'analise o recibo',
+      image: { base64: 'AAAA', mimeType: 'image/jpeg' },
+      env: { GROQ_API_KEY: 'gsk_only_text_123456' },
+      fetchImpl: noVisionFetch,
+    });
+
+    assert.equal(failed.ok, false);
+    if (!failed.ok) {
+      assert.deepEqual(failed.triedProviders, ['groq']);
+      assert.match(failed.lastError, /404|does not exist/i);
+    }
+  });
+
+  it('resolveVisionCapabilityStatus reporta supportsVision com exatidão para Groq, fallbacks e provedores nativos', () => {
+    invalidateModelCache();
+
+    // Groq sem modelo de visão no cache e sem chaves de fallback -> false
+    const groqOnlyNoVision = resolveVisionCapabilityStatus({
+      activeProvider: 'groq',
+      activeConfigured: true,
+      env: { GROQ_API_KEY: 'gsk_text_only_123456' },
+    });
+    assert.equal(groqOnlyNoVision.supportsVision, false);
+    assert.equal(groqOnlyNoVision.visionProviderLabel, null);
+
+    // Groq sem visão, mas com Gemini configurado no env -> true via Google Gemini
+    const groqWithGeminiFallback = resolveVisionCapabilityStatus({
+      activeProvider: 'groq',
+      activeConfigured: true,
+      env: {
+        GROQ_API_KEY: 'gsk_text_only_123456',
+        GEMINI_API_KEY: 'AIzaSyFallbackVision123456',
+      },
+    });
+    assert.equal(groqWithGeminiFallback.supportsVision, true);
+    assert.equal(groqWithGeminiFallback.visionProviderLabel, 'Google Gemini');
+
+    // Provedor ativo Anthropic Claude -> true nativamente
+    const claudeActive = resolveVisionCapabilityStatus({
+      activeProvider: 'anthropic',
+      activeConfigured: true,
+      env: {},
+    });
+    assert.equal(claudeActive.supportsVision, true);
+    assert.equal(claudeActive.visionProviderLabel, 'Claude (Anthropic)');
   });
 });

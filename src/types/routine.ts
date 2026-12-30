@@ -69,7 +69,8 @@ export type RoutineCategoryId =
   | 'TREINO_SAUDE'
   | 'ROTINA_CASA'
   | 'LAZER_SOCIAL'
-  | 'PLANEJAMENTO';
+  | 'PLANEJAMENTO'
+  | (string & {});
 
 export interface RoutineCategoryConfig {
   id: RoutineCategoryId;
@@ -153,11 +154,18 @@ export interface PerformanceGoal {
   status: GoalStatus;
 }
 
+export interface RoadmapSubMilestone {
+  id: string;
+  title: string;
+  completed: boolean;
+}
+
 export interface RoadmapMilestone {
   id: string;
   title: string;
   completed: boolean;
   category: RoutineCategoryId;
+  subMilestones?: RoadmapSubMilestone[];
 }
 
 export interface RoadmapPhase {
@@ -184,7 +192,7 @@ export interface RoutineWeekData {
   weekLabel: string;
   scheduleStartTime?: TimeSlot;
   scheduleEndTime?: TimeSlot;
-  categories: Record<RoutineCategoryId, RoutineCategoryConfig>;
+  categories: Record<string, RoutineCategoryConfig>;
   blocks: ScheduleBlock[];
   weeklyTasks: WeeklyTask[];
   dailyTasks: DailyHabit[];

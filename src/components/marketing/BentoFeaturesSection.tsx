@@ -188,6 +188,9 @@ export function BentoFeaturesSection() {
   const goalTarget = 20000;
   const goalPercent = Math.min(100, Math.round((goalBalance / goalTarget) * 100));
 
+  // Interação de Confirmar / Desfazer na prévia estruturada da IA
+  const [bentoActionConfirmed, setBentoActionConfirmed] = useState(false);
+
   useEffect(() => {
     if (prefersReduced) return;
 
@@ -215,7 +218,11 @@ export function BentoFeaturesSection() {
   };
 
   return (
-    <section id="recursos" aria-labelledby="recursos-heading" className="scroll-mt-24 py-20 sm:py-28">
+    <section
+      id="recursos"
+      aria-labelledby="recursos-heading"
+      className="scroll-mt-20 pt-12 pb-20 sm:pt-16 sm:pb-24 md:scroll-mt-24"
+    >
       <div className="mx-auto max-w-6xl space-y-12 px-4 sm:px-6 lg:px-8">
         <Reveal className="max-w-2xl space-y-3">
           <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-400">
@@ -248,8 +255,8 @@ export function BentoFeaturesSection() {
                       Assistente IA Multimodal
                     </h3>
                     <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-                      Envie foto de nota fiscal, fale no microfone ou pergunte sobre seu mês. Toda
-                      alteração passa por prévia explícita e botão Desfazer.
+                      Converse em texto, fale pelo microfone (Whisper) ou envie fotos de
+                      comprovantes. Toda alteração passa por prévia explícita e botão Desfazer.
                     </p>
                   </div>
 
@@ -270,6 +277,22 @@ export function BentoFeaturesSection() {
                   </div>
                 </div>
 
+                {/* Transparência de capacidades por provedor */}
+                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 px-3.5 py-3 text-[11px] leading-relaxed text-[var(--text-secondary)] sm:grid-cols-2">
+                  <div>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      Texto &amp; Voz (Whisper):
+                    </span>{' '}
+                    Groq (padrão gratuito), Google Gemini, Anthropic Claude e OpenRouter.
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      Leitura de Imagens:
+                    </span>{' '}
+                    requer provedor/API key com visão (Google Gemini, Anthropic Claude ou OpenRouter).
+                  </div>
+                </div>
+
                 {/* Mini-UI Viva: Entrada multimodal -> Extração estruturada */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                   <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 p-3.5 sm:col-span-5 sm:p-4">
@@ -278,9 +301,9 @@ export function BentoFeaturesSection() {
                     </p>
                     <div className="space-y-2">
                       {[
-                        { icon: Camera, label: 'Foto de nota ou Pix' },
-                        { icon: Mic, label: 'Voz em português' },
+                        { icon: Mic, label: 'Voz em português (Whisper)' },
                         { icon: MessageSquareText, label: 'Chat em linguagem natural' },
+                        { icon: Camera, label: 'Foto de nota (provedor com visão)' },
                       ].map((row) => (
                         <div
                           key={row.label}
@@ -293,14 +316,35 @@ export function BentoFeaturesSection() {
                     </div>
                   </div>
 
-                  <div className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-cyan-500/25 bg-[var(--bg-elevated)]/80 p-3.5 sm:col-span-7 sm:p-4">
+                  <div
+                    className={cn(
+                      'flex min-w-0 flex-col justify-between gap-3 rounded-2xl border bg-[var(--bg-elevated)]/80 p-3.5 transition-colors sm:col-span-7 sm:p-4',
+                      bentoActionConfirmed
+                        ? 'border-emerald-500/40 bg-emerald-500/[0.05]'
+                        : 'border-cyan-500/25',
+                    )}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
-                        Prévia estruturada
+                      <span
+                        className={cn(
+                          'font-mono text-[10px] font-semibold uppercase tracking-wider',
+                          bentoActionConfirmed
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-cyan-600 dark:text-cyan-400',
+                        )}
+                      >
+                        {bentoActionConfirmed ? 'Lançamento aplicado' : 'Prévia estruturada'}
                       </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                          bentoActionConfirmed
+                            ? 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-cyan-500/12 text-cyan-700 dark:text-cyan-300',
+                        )}
+                      >
                         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                        Validado
+                        {bentoActionConfirmed ? 'Lançado no fluxo do mês' : 'Validado'}
                       </span>
                     </div>
 
@@ -331,11 +375,55 @@ export function BentoFeaturesSection() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                      <span>Ação pronta para confirmação</span>
-                      <span className="font-mono font-semibold text-cyan-600 dark:text-cyan-400">
-                        Confirmar · Desfazer
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <AnimatePresence mode="wait" initial={false}>
+                        {bentoActionConfirmed ? (
+                          <motion.span
+                            key="bento-confirmed"
+                            initial={{ opacity: 0, y: 3 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -3 }}
+                            transition={{ duration: 0.18, ease: EASE_EXPO }}
+                            className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            Lançado no fluxo do mês
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="bento-pending"
+                            initial={{ opacity: 0, y: 3 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -3 }}
+                            transition={{ duration: 0.18, ease: EASE_EXPO }}
+                            className="text-[var(--text-muted)]"
+                          >
+                            Ação pronta para confirmação
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+
+                      <div className="flex items-center gap-1.5">
+                        {!bentoActionConfirmed ? (
+                          <button
+                            type="button"
+                            onClick={() => setBentoActionConfirmed(true)}
+                            className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            Confirmar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setBentoActionConfirmed(false)}
+                            className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)]"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            Desfazer
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>

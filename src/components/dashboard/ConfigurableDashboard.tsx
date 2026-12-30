@@ -17,6 +17,7 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 import { CoachInsightsCard } from '@/components/CoachInsightsCard';
+import { QuickOnboardingCard } from '@/components/dashboard/QuickOnboardingCard';
 import { MonthSelector } from '@/components/finance/MonthSelector';
 import { OverviewMetricsPanel } from '@/components/metrics/RouteMetrics';
 import { UpgradeNotice } from '@/components/plans/FeatureGate';
@@ -51,6 +52,7 @@ import { generateCoachInsights } from '@/lib/coachInsights';
 import { getTodayInTimezone } from '@/lib/dateUtils';
 import { calculateDueAlerts } from '@/lib/dueAlerts';
 import { formatBRL, formatDateBR, formatPercent } from '@/lib/format';
+import { formatPaymentMethodDisplay } from '@/lib/paymentMethods';
 import { calculateRoutineRouteMetrics } from '@/lib/metrics';
 import { getMonthRecord, parseMonthKey } from '@/lib/months';
 import { calculateRoutineConsistencyStreak } from '@/lib/routineHistory';
@@ -82,10 +84,10 @@ export function ConfigurableDashboard() {
     setSelectedMonthKey,
     dashboardConfig,
     performancePrefs,
+    updatePerformancePrefs,
     toggleDashboardWidget,
     changeDashboardChartType,
     resetDashboard,
-    resetFinance,
     entitlements,
     weekStartDate,
     accountProfile,
@@ -168,7 +170,7 @@ export function ConfigurableDashboard() {
       description: item.description,
       category: item.category,
       date: item.date,
-      paymentMethod: item.paymentMethod,
+      paymentMethod: formatPaymentMethodDisplay(item.paymentMethod, item.notes),
       status: item.status,
       amount: item.amount,
     })),
@@ -178,7 +180,7 @@ export function ConfigurableDashboard() {
       description: item.description,
       category: item.category,
       date: item.dueDate,
-      paymentMethod: item.paymentMethod,
+      paymentMethod: formatPaymentMethodDisplay(item.paymentMethod, item.notes),
       status: item.status,
       amount: item.amount,
     })),
@@ -189,10 +191,24 @@ export function ConfigurableDashboard() {
   const showPrimaryChartRow = widgets.annualEvolution || widgets.budgetHealth;
   const showSecondaryChartRow = widgets.paymentMethods || widgets.categoryAllocation;
 
+  const totalMonthTransactions =
+    currentRecord.incomes.length + currentRecord.expenses.length;
+  const hasFirstFinanceEntry =
+    currentRecord.incomes.length > 0 || currentRecord.expenses.some((e) => e.isFixed);
+  const hasWeeklyTemplateOrTasks = routineData.weeklyTasks.length > 0;
+  const allOnboardingDone =
+    performancePrefs.monthlySavingsTarget > 0 &&
+    hasFirstFinanceEntry &&
+    hasWeeklyTemplateOrTasks;
+  const showOnboardingCard =
+    !performancePrefs.onboardingDismissed &&
+    !allOnboardingDone &&
+    (totalMonthTransactions <= 3 || !hasFirstFinanceEntry || !hasWeeklyTemplateOrTasks);
+
   return (
     <PageContainer>
       <MonthSelector
-        onResetData={resetFinance}
+        showEmptyHint={false}
         actions={
           <Button
             variant="secondary"
@@ -200,10 +216,24 @@ export function ConfigurableDashboard() {
             onClick={() => setIsDrawerOpen(true)}
             icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
           >
-            <span className="hidden sm:inline">Personalizar</span>
+            <span className="hidden sm:inline">
+              {accountProfile.language === 'en' ? 'Customize' : 'Personalizar'}
+            </span>
           </Button>
         }
       />
+
+      {showOnboardingCard && (
+        <QuickOnboardingCard
+          monthlySavingsTarget={performancePrefs.monthlySavingsTarget}
+          hasFirstFinanceEntry={hasFirstFinanceEntry}
+          hasWeeklyTemplateOrTasks={routineData.weeklyTasks.length > 0}
+          onSetMonthlySavingsTarget={(val) =>
+            updatePerformancePrefs({ monthlySavingsTarget: val })
+          }
+          onDismiss={() => updatePerformancePrefs({ onboardingDismissed: true })}
+        />
+      )}
 
       <OverviewMetricsPanel />
 
@@ -449,7 +479,7 @@ export function ConfigurableDashboard() {
           <CardHeader
             icon={<ReceiptText />}
             title="Lançamentos recentes"
-            description={`Últimas movimentações registradas em ${currentRecord.label}`}
+            description="Últimas movimentações registradas no período"
             actions={
               <Link
                 href="/finances"
@@ -462,11 +492,12 @@ export function ConfigurableDashboard() {
           />
           {recentTransactions.length === 0 ? (
             <CardContent>
-              <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                Nenhum lançamento registrado em {currentRecord.label}. Use o botão{' '}
-                <strong className="font-medium text-[var(--text-primary)]">+ Rápido</strong> para
-                adicionar.
-              </p>
+              <EmptyState
+                compact
+                icon={<ReceiptText />}
+                title="Nenhum lançamento registrado neste mês"
+                description="Use o botão + Rápido ou acesse Financeiro para adicionar entradas e despesas."
+              />
             </CardContent>
           ) : (
             <CardContent className="p-0">
