@@ -1,8 +1,9 @@
 import { shiftMonthKey } from './months';
 import type { MonthKey, MonthString } from '../types/finance';
-import type { DatedMilestone } from '../types/routine';
+import type { DatedMilestone, MilestoneStatus } from '../types/routine';
 
-export type MilestoneStatus = 'past' | 'ongoing' | 'upcoming';
+/** Posição no calendário, independente do status definido pelo usuário. */
+export type MilestonePhase = 'past' | 'ongoing' | 'upcoming';
 
 export interface MilestoneFilter {
   /** Ano (`YYYY`) ou `null` para todos. */
@@ -21,9 +22,31 @@ export function sortMilestones(milestones: readonly DatedMilestone[]): DatedMile
   );
 }
 
-export function getMilestoneStatus(milestone: DatedMilestone, todayIso: string): MilestoneStatus {
+export function getMilestonePhase(milestone: DatedMilestone, todayIso: string): MilestonePhase {
   if (milestone.endDate < todayIso) return 'past';
   return milestone.startDate > todayIso ? 'upcoming' : 'ongoing';
+}
+
+export function getMilestoneStatus(milestone: DatedMilestone): MilestoneStatus {
+  return milestone.status ?? 'pending';
+}
+
+/** Encerrado: a data já passou ou o usuário concluiu/cancelou. */
+export function isMilestoneClosed(milestone: DatedMilestone, todayIso: string): boolean {
+  const status = getMilestoneStatus(milestone);
+  return (
+    status === 'completed' ||
+    status === 'canceled' ||
+    getMilestonePhase(milestone, todayIso) === 'past'
+  );
+}
+
+/** Alternância de um clique: concluído volta a pendente; qualquer outro vira concluído. */
+export function toggleMilestoneCompleted(milestone: DatedMilestone): DatedMilestone {
+  return {
+    ...milestone,
+    status: getMilestoneStatus(milestone) === 'completed' ? 'pending' : 'completed',
+  };
 }
 
 /** Dias corridos entre duas datas ISO (positivo quando `to` é posterior). */

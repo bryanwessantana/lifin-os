@@ -35,6 +35,7 @@ export async function POST(request: NextRequest) {
       title: parsed.data.title,
       category: parsed.data.category,
       notes: parsed.data.notes,
+      status: parsed.data.status,
     })
     .returning();
 

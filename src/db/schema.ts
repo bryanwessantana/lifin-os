@@ -52,6 +52,12 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
 
 export const transactionKindEnum = pgEnum('transaction_kind', ['INCOME', 'EXPENSE']);
 export const transactionStatusEnum = pgEnum('transaction_status', ['PAGO', 'PENDENTE']);
+export const milestoneStatusEnum = pgEnum('milestone_status', [
+  'pending',
+  'in_progress',
+  'completed',
+  'canceled',
+]);
 export const paymentMethodEnum = pgEnum('payment_method', [
   'Pix',
   'Boleto',
@@ -445,6 +451,7 @@ export const datedMilestones = pgTable(
     title: varchar('title', { length: 120 }).notNull(),
     category: varchar('category', { length: 40 }).notNull(),
     notes: text('notes'),
+    status: milestoneStatusEnum('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },

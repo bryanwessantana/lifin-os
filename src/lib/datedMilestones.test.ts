@@ -8,16 +8,20 @@ import {
   parseAssistantChatResponse,
 } from './assistantChat';
 import {
+  getMilestonePhase,
   getMilestoneStatus,
   getMilestoneYears,
+  isMilestoneClosed,
   matchesMilestoneFilter,
   sortMilestones,
+  toggleMilestoneCompleted,
 } from './datedMilestones';
 import { createEmptyFinanceYearData, createEmptyRoutineWeekData } from './emptyState';
 import { extractExplicitDates, mentionsRecurrence, toDateRange } from './explicitDates';
 import { buildJsonBackup, mergeBackupData } from './jsonBackup';
 import { upsertWeekSnapshot } from './routineHistory';
 import { planBackupMigration } from './server/backupMigration';
+import { withOutdatedSchemaFallback } from './server/datedMilestones';
 import {
   validateDatedMilestoneCreate,
   validateDatedMilestonePatch,
@@ -40,9 +44,9 @@ describe('Marcos datados', () => {
     const all = [exam, trip, old];
 
     assert.deepEqual(sortMilestones(all).map((m) => m.id), ['antigo', 'viagem', 'prova']);
-    assert.equal(getMilestoneStatus(old, TODAY), 'past');
-    assert.equal(getMilestoneStatus(trip, TODAY), 'ongoing');
-    assert.equal(getMilestoneStatus(exam, TODAY), 'upcoming');
+    assert.equal(getMilestonePhase(old, TODAY), 'past');
+    assert.equal(getMilestonePhase(trip, TODAY), 'ongoing');
+    assert.equal(getMilestonePhase(exam, TODAY), 'upcoming');
 
     const ids = (year: string | null, month: '01' | '03' | null) =>
       all.filter((m) => matchesMilestoneFilter(m, { year, month })).map((m) => m.id);
@@ -51,6 +55,60 @@ describe('Marcos datados', () => {
     assert.deepEqual(ids(null, '03'), ['prova', 'antigo']);
     assert.deepEqual(ids(null, null), ['prova', 'viagem', 'antigo']);
     assert.deepEqual(getMilestoneYears(all, TODAY), ['2025', '2026', '2027']);
+  });
+
+  it('trata como encerrado o que passou, foi concluído ou cancelado', () => {
+    const exam = milestone('prova', '2027-03-15');
+    assert.equal(getMilestoneStatus(exam), 'pending');
+    assert.equal(isMilestoneClosed(exam, TODAY), false);
+    assert.equal(isMilestoneClosed({ ...exam, status: 'in_progress' }, TODAY), false);
+    assert.equal(isMilestoneClosed({ ...exam, status: 'completed' }, TODAY), true);
+    assert.equal(isMilestoneClosed({ ...exam, status: 'canceled' }, TODAY), true);
+    const old = milestone('antigo', '2025-03-01');
+    assert.equal(isMilestoneClosed({ ...old, status: 'in_progress' }, TODAY), true);
+  });
+
+  it('alterna entre pendente e concluído com um clique', () => {
+    const done = toggleMilestoneCompleted(milestone('prova', '2027-03-15'));
+    assert.equal(done.status, 'completed');
+    assert.equal(toggleMilestoneCompleted(done).status, 'pending');
+    assert.equal(toggleMilestoneCompleted({ ...done, status: 'in_progress' }).status, 'completed');
+  });
+
+  it('valida o status na API sem sobrescrevê-lo quando omitido', () => {
+    const base = { id: UUID, title: 'Prova', startDate: '2027-03-15', category: 'ESTUDOS' };
+    for (const status of ['pending', 'in_progress', 'completed', 'canceled']) {
+      const res = validateDatedMilestonePatch({ ...base, status });
+      assert.ok(res.ok && res.data.updates.status === status);
+    }
+    assert.equal(validateDatedMilestoneCreate({ ...base, status: 'done' }).ok, false);
+    assert.equal(validateDatedMilestoneCreate({ ...base, status: null }).ok, false);
+    const omitted = validateDatedMilestonePatch(base);
+    assert.ok(omitted.ok && omitted.data.updates.status === undefined);
+  });
+
+  it('preserva o status na migração e usa pendente em backups antigos', () => {
+    const plan = planBackupMigration(
+      buildJsonBackup({
+        financeData: createEmptyFinanceYearData(2026),
+        routineData: {
+          ...createEmptyRoutineWeekData(),
+          datedMilestones: [
+            { ...milestone('feito', '2027-03-15'), status: 'completed' },
+            milestone('legado', '2027-04-15'),
+          ],
+        },
+      }),
+      UUID,
+    );
+    assert.deepEqual(plan.datedMilestones.map((m) => m.status), ['completed', 'pending']);
+  });
+
+  it('tolera banco sem a tabela ou sem a coluna status, mas não outros erros', async () => {
+    const fail = (code: string) => Promise.reject(Object.assign(new Error(code), { cause: { code } }));
+    assert.deepEqual(await withOutdatedSchemaFallback(fail('42P01'), []), []);
+    assert.deepEqual(await withOutdatedSchemaFallback(fail('42703'), []), []);
+    await assert.rejects(withOutdatedSchemaFallback(fail('23505'), []));
   });
 
   it('valida datas e período na API', () => {
@@ -192,7 +250,7 @@ describe('Assistente: bloco recorrente x marco datado', () => {
       finance: createEmptyFinanceYearData(2026),
       routine: {
         ...createEmptyRoutineWeekData(),
-        datedMilestones: [milestone('antigo', '2026-01-01'), milestone('prova', '2027-01-10')],
+        datedMilestones: [milestone('antigo', '2026-01-01'), milestone('prova', '2027-01-10'), { ...milestone('feito', '2027-01-05'), status: 'completed' }],
       },
       performancePrefs: DEFAULT_PERFORMANCE_PREFS,
       selectedMonthKey: '2026-12',

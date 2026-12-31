@@ -8,8 +8,10 @@ import type {
 } from '@/types/finance';
 import {
   DAYS_OF_WEEK,
+  MILESTONE_STATUSES,
   type DayOfWeek,
   type GoalStatus,
+  type MilestoneStatus,
   type PerformanceArea,
 } from '@/types/routine';
 
@@ -954,6 +956,12 @@ export interface DatedMilestoneCreateInput {
   title: string;
   category: string;
   notes: string | null;
+  /** Omitido: o banco aplica `pending` na criação e a edição preserva o valor atual. */
+  status?: MilestoneStatus;
+}
+
+export function isMilestoneStatus(value: unknown): value is MilestoneStatus {
+  return (MILESTONE_STATUSES as readonly unknown[]).includes(value);
 }
 
 export function validateDatedMilestoneCreate(
@@ -978,6 +986,13 @@ export function validateDatedMilestoneCreate(
   if (endDate < startDate) {
     return { ok: false, error: 'A data final não pode ser anterior à inicial.' };
   }
+  const { status } = body;
+  if (status !== undefined && !isMilestoneStatus(status)) {
+    return {
+      ok: false,
+      error: `Campo "status" deve ser um de: ${MILESTONE_STATUSES.join(', ')}.`,
+    };
+  }
 
   return {
     ok: true,
@@ -988,6 +1003,7 @@ export function validateDatedMilestoneCreate(
       title: title.data,
       category: category.data,
       notes: typeof body.notes === 'string' ? body.notes.slice(0, 1000) : null,
+      status,
     },
   };
 }
@@ -1006,10 +1022,10 @@ export function validateDatedMilestonePatch(
   if (!id.ok) return id;
   const parsed = validateDatedMilestoneCreate(body);
   if (!parsed.ok) return parsed;
-  const { startDate, endDate, title, category, notes } = parsed.data;
+  const { startDate, endDate, title, category, notes, status } = parsed.data;
   return {
     ok: true,
-    data: { id: id.data, updates: { startDate, endDate, title, category, notes } },
+    data: { id: id.data, updates: { startDate, endDate, title, category, notes, status } },
   };
 }
 

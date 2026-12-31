@@ -18,7 +18,7 @@ import {
 } from '@/db/schema';
 import { MAX_BACKUP_JSON_BYTES } from '@/lib/jsonBackup';
 import { requireSession } from '@/lib/server/auth';
-import { loadDatedMilestones, withMissingTableFallback } from '@/lib/server/datedMilestones';
+import { loadDatedMilestones, withOutdatedSchemaFallback } from '@/lib/server/datedMilestones';
 import {
   buildDatedMilestoneDedupeKey,
   buildGoalDedupeKey,
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     await db.delete(dailyHabits).where(eq(dailyHabits.userId, userId));
     await db.delete(weeklyTasks).where(eq(weeklyTasks.userId, userId));
     await db.delete(scheduleBlocks).where(eq(scheduleBlocks.userId, userId));
-    await withMissingTableFallback(
+    await withOutdatedSchemaFallback(
       db
         .delete(datedMilestones)
         .where(eq(datedMilestones.userId, userId))
@@ -415,6 +415,7 @@ export async function POST(request: NextRequest) {
       title: row.title,
       category: row.category,
       notes: row.notes,
+      status: row.status,
     });
   }
   if (milestonesToInsert.length > 0) {

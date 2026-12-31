@@ -47,6 +47,7 @@ import {
   type RoutineWeekData,
   type RoutineWeekSnapshot,
   type DatedMilestone,
+  type MilestoneStatus,
   type ScheduleBlock,
   type TimeSlot,
   type TrainingStudyPlan,
@@ -155,6 +156,7 @@ export interface BootstrapRawPayload {
     title: string;
     category: string;
     notes: string | null;
+    status?: MilestoneStatus;
   }>;
   trainingItems: Array<{
     id: string;
@@ -447,6 +449,7 @@ export function mapDatabaseBootstrapToLifeOs(
     endDate: m.endDate,
     category: m.category as RoutineCategoryId,
     notes: m.notes ?? undefined,
+    status: m.status,
   }));
 
   // Agrupa trainingItems e studyItems de volta em TrainingStudyPlan[]

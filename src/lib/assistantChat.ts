@@ -10,7 +10,7 @@ import {
   calculatePeriodAdherenceSnapshots,
 } from '@/lib/calculations';
 import { isValidIsoDate } from '@/lib/dateUtils';
-import { daysBetween, sortMilestones } from '@/lib/datedMilestones';
+import { daysBetween, getMilestoneStatus, isMilestoneClosed, sortMilestones } from '@/lib/datedMilestones';
 import {
   extractExplicitDates,
   mentionsRecurrence,
@@ -35,6 +35,7 @@ import {
   TIME_SLOTS_30MIN,
   type DayOfWeek,
   type GoalStatus,
+  type MilestoneStatus,
   type PlanType,
   type RoutineCategoryId,
   type RoutineWeekData,
@@ -263,6 +264,7 @@ export interface ChatContextSnapshot {
       startDate: string;
       endDate: string;
       daysUntilStart: number;
+      status: MilestoneStatus;
       category: RoutineCategoryId;
     }>;
     performanceGoals: Array<{
@@ -381,7 +383,7 @@ export function buildCompactChatContext(params: {
     }));
 
   const upcomingMilestones = sortMilestones(routine.datedMilestones ?? [])
-    .filter((m) => m.endDate >= todayIso)
+    .filter((m) => !isMilestoneClosed(m, todayIso))
     .slice(0, 12)
     .map((m) => ({
       id: m.id,
@@ -389,6 +391,7 @@ export function buildCompactChatContext(params: {
       startDate: m.startDate,
       endDate: m.endDate,
       daysUntilStart: Math.max(0, daysBetween(todayIso, m.startDate)),
+      status: getMilestoneStatus(m),
       category: m.category,
     }));
 

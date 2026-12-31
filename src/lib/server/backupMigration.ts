@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deriveInitials, isSafeAvatarSrc } from '@/lib/avatar';
 import { getCurrentWeekStartDate, isValidIsoDate } from '@/lib/dateUtils';
-import { validateDatedMilestoneCreate } from '@/lib/server/dataValidation';
+import { isMilestoneStatus, validateDatedMilestoneCreate } from '@/lib/server/dataValidation';
 import {
   MAX_BACKUP_JSON_BYTES,
   parseJsonBackup,
@@ -17,6 +17,7 @@ import {
   DAYS_OF_WEEK,
   type DayOfWeek,
   type GoalStatus,
+  type MilestoneStatus,
   type PerformanceArea,
 } from '@/types/routine';
 
@@ -139,6 +140,7 @@ export interface PlannedBackupMigration {
     title: string;
     category: string;
     notes: string | null;
+    status: MilestoneStatus;
     dedupeKey: string;
   }>;
   trainingItems: Array<{
@@ -715,12 +717,13 @@ export function planBackupMigration(
       endDate: item?.endDate,
       category: item?.category || undefined,
       notes: item?.notes,
+      status: isMilestoneStatus(item?.status) ? item.status : 'pending',
     });
     if (!parsed.ok) {
       warnings.push(`Marco datado ignorado: ${parsed.error}`);
       continue;
     }
-    const { startDate, endDate, title, category, notes } = parsed.data;
+    const { startDate, endDate, title, category, notes, status = 'pending' } = parsed.data;
     datedMilestonesRows.push({
       id: makeId(),
       userId,
@@ -729,6 +732,7 @@ export function planBackupMigration(
       title,
       category,
       notes,
+      status,
       dedupeKey: buildDatedMilestoneDedupeKey(startDate, title),
     });
   }

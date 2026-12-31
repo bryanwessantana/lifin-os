@@ -1,6 +1,6 @@
 'use client';
 
-import { Flag, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, Flag, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -15,17 +15,25 @@ import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import {
   daysBetween,
+  getMilestonePhase,
   getMilestoneStatus,
   getMilestoneYears,
+  isMilestoneClosed,
   matchesMilestoneFilter,
   sortMilestones,
+  toggleMilestoneCompleted,
 } from '@/lib/datedMilestones';
 import { getTodayInTimezone } from '@/lib/dateUtils';
 import { formatDateBR } from '@/lib/format';
 import { createLocalId } from '@/lib/ids';
 import { MONTH_CODES, MONTH_NAMES, MONTH_NAMES_EN, getMonthLabel } from '@/lib/months';
 import type { MonthKey, MonthString } from '@/types/finance';
-import type { DatedMilestone, RoutineCategoryConfig } from '@/types/routine';
+import {
+  MILESTONE_STATUSES,
+  type DatedMilestone,
+  type MilestoneStatus,
+  type RoutineCategoryConfig,
+} from '@/types/routine';
 
 interface DatedMilestonesSectionProps {
   milestones: DatedMilestone[];
@@ -33,6 +41,13 @@ interface DatedMilestonesSectionProps {
   onSave: (milestone: DatedMilestone) => void;
   onDelete: (id: string) => void;
 }
+
+const STATUS_LABELS: Record<MilestoneStatus, { pt: string; en: string }> = {
+  pending: { pt: 'Pendente', en: 'Pending' },
+  in_progress: { pt: 'Em andamento', en: 'In progress' },
+  completed: { pt: 'Concluído', en: 'Completed' },
+  canceled: { pt: 'Cancelado', en: 'Canceled' },
+};
 
 const FIELD_LABEL = 'mb-1.5 block text-xs font-medium text-[var(--text-secondary)]';
 
@@ -49,15 +64,15 @@ export function DatedMilestonesSection({
 
   const [year, setYear] = useState<string | null>(null);
   const [month, setMonth] = useState<MonthString | null>(null);
-  const [showPast, setShowPast] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
   const [draft, setDraft] = useState<DatedMilestone | null>(null);
   const closeDialog = useCallback(() => setDraft(null), [setDraft]);
 
   const inPeriod = sortMilestones(milestones).filter((m) =>
     matchesMilestoneFilter(m, { year, month }),
   );
-  const visible = inPeriod.filter((m) => showPast || getMilestoneStatus(m, today) !== 'past');
-  const hiddenPast = inPeriod.length - visible.length;
+  const visible = inPeriod.filter((m) => showClosed || !isMilestoneClosed(m, today));
+  const hiddenClosed = inPeriod.length - visible.length;
   const isEditing = draft !== null && milestones.some((m) => m.id === draft.id);
 
   const groups: Array<{ key: MonthKey; items: DatedMilestone[] }> = [];
@@ -75,6 +90,7 @@ export function DatedMilestonesSection({
       startDate: today,
       endDate: today,
       category: categories.PLANEJAMENTO ? 'PLANEJAMENTO' : (Object.keys(categories)[0] ?? 'PLANEJAMENTO'),
+      status: 'pending',
     });
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -84,18 +100,31 @@ export function DatedMilestonesSection({
     setDraft(null);
   };
 
+  const statusLabel = (status: MilestoneStatus) => STATUS_LABELS[status][isEn ? 'en' : 'pt'];
+
   const statusBadge = (item: DatedMilestone) => {
-    const status = getMilestoneStatus(item, today);
-    if (status === 'past') return <Badge tone="neutral">{isEn ? 'Past' : 'Encerrado'}</Badge>;
-    if (status === 'ongoing') {
+    const status = getMilestoneStatus(item);
+    if (status !== 'in_progress' && status !== 'canceled') return null;
+    return (
+      <Badge tone={status === 'canceled' ? 'neutral' : 'violet'}>{statusLabel(status)}</Badge>
+    );
+  };
+
+  const dateBadge = (item: DatedMilestone) => {
+    const status = getMilestoneStatus(item);
+    // A contagem de dias não interessa para o que já foi concluído ou cancelado
+    if (status === 'completed' || status === 'canceled') return null;
+    const phase = getMilestonePhase(item, today);
+    if (phase === 'past') return <Badge tone="neutral">{isEn ? 'Past' : 'Encerrado'}</Badge>;
+    if (phase === 'ongoing') {
       const label =
         item.startDate === item.endDate
           ? isEn
             ? 'Today'
             : 'Hoje'
           : isEn
-            ? 'Ongoing'
-            : 'Em andamento';
+            ? 'Happening now'
+            : 'Acontecendo agora';
       return <Badge tone="emerald">{label}</Badge>;
     }
     const days = daysBetween(today, item.startDate);
@@ -173,12 +202,12 @@ export function DatedMilestonesSection({
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
             <Switch
-              checked={showPast}
-              onCheckedChange={setShowPast}
-              label={isEn ? 'Show past' : 'Mostrar encerrados'}
+              checked={showClosed}
+              onCheckedChange={setShowClosed}
+              label={isEn ? 'Show closed' : 'Mostrar encerrados'}
             />
-            {isEn ? 'Show past' : 'Mostrar encerrados'}
-            {hiddenPast > 0 && ` (${hiddenPast})`}
+            {isEn ? 'Show closed' : 'Mostrar encerrados'}
+            {hiddenClosed > 0 && ` (${hiddenClosed})`}
           </label>
         </div>
 
@@ -196,10 +225,10 @@ export function DatedMilestonesSection({
                   : 'Nada para este filtro'
             }
             description={
-              hiddenPast > 0
+              hiddenClosed > 0
                 ? isEn
-                  ? 'Only past milestones match. Turn on "Show past" to see them.'
-                  : 'Só há marcos encerrados. Ative "Mostrar encerrados" para vê-los.'
+                  ? 'Only past, completed or canceled milestones match. Turn on "Show closed" to see them.'
+                  : 'Só há marcos passados, concluídos ou cancelados. Ative "Mostrar encerrados" para vê-los.'
                 : isEn
                   ? 'Add exams, trips, deliveries and other dates that matter.'
                   : 'Cadastre provas, viagens, entregas e outras datas importantes.'
@@ -212,61 +241,98 @@ export function DatedMilestonesSection({
                 {getMonthLabel(group.key, accountProfile.language)}
               </h3>
               <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)]">
-                {group.items.map((item) => (
-                  <li
-                    key={item.id}
-                    className={cn(
-                      'flex min-w-0 items-start gap-3 p-3',
-                      getMilestoneStatus(item, today) === 'past' && 'opacity-60',
-                    )}
-                  >
-                    <span
-                      className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: categories[item.category]?.color ?? 'var(--text-muted)',
-                      }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className="min-w-0 break-words text-sm font-medium text-[var(--text-primary)]">
-                          {item.title}
-                        </p>
-                        {statusBadge(item)}
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        <span className="tabular-nums">
-                          {formatDateBR(item.startDate)}
-                          {item.endDate !== item.startDate && ` – ${formatDateBR(item.endDate)}`}
+                {group.items.map((item) => {
+                  const completed = getMilestoneStatus(item) === 'completed';
+                  return (
+                    <li key={item.id} className="flex min-w-0 items-start gap-2 p-3">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={completed}
+                        aria-label={`${isEn ? 'Completed' : 'Concluído'}: ${item.title}`}
+                        title={
+                          completed
+                            ? isEn
+                              ? 'Reopen as pending'
+                              : 'Voltar para pendente'
+                            : isEn
+                              ? 'Mark as completed'
+                              : 'Marcar como concluído'
+                        }
+                        onClick={() => onSave(toggleMilestoneCompleted(item))}
+                        className="group -my-1.5 -ml-1.5 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                      >
+                        <span
+                          className={cn(
+                            'flex h-5 w-5 items-center justify-center rounded-md border transition-colors',
+                            completed
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-[var(--text-muted)] group-hover:border-emerald-600',
+                          )}
+                        >
+                          {completed && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                         </span>
-                        {' · '}
-                        {categories[item.category]?.label ?? item.category}
-                      </p>
-                      {item.notes && (
-                        <p className="whitespace-pre-wrap break-words text-xs text-[var(--text-muted)]">
-                          {item.notes}
+                      </button>
+                      <div
+                        className={cn(
+                          'min-w-0 flex-1 space-y-1',
+                          isMilestoneClosed(item, today) && 'opacity-60',
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <p
+                            className={cn(
+                              'min-w-0 break-words text-sm font-medium text-[var(--text-primary)]',
+                              completed && 'line-through',
+                            )}
+                          >
+                            {item.title}
+                          </p>
+                          {statusBadge(item)}
+                          {dateBadge(item)}
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          <span className="tabular-nums">
+                            {formatDateBR(item.startDate)}
+                            {item.endDate !== item.startDate && ` – ${formatDateBR(item.endDate)}`}
+                          </span>
+                          {' · '}
+                          <span
+                            className="mr-1 inline-block h-2 w-2 rounded-full"
+                            style={{
+                              backgroundColor:
+                                categories[item.category]?.color ?? 'var(--text-muted)',
+                            }}
+                            aria-hidden="true"
+                          />
+                          {categories[item.category]?.label ?? item.category}
                         </p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => setDraft(item)}
-                        aria-label={`${isEn ? 'Edit' : 'Editar'} ${item.title}`}
-                        icon={<Pencil className="h-3.5 w-3.5" />}
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => onDelete(item.id)}
-                        aria-label={`${isEn ? 'Delete' : 'Excluir'} ${item.title}`}
-                        className="text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
-                        icon={<Trash2 className="h-3.5 w-3.5" />}
-                      />
-                    </div>
-                  </li>
-                ))}
+                        {item.notes && (
+                          <p className="whitespace-pre-wrap break-words text-xs text-[var(--text-muted)]">
+                            {item.notes}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => setDraft(item)}
+                          aria-label={`${isEn ? 'Edit' : 'Editar'} ${item.title}`}
+                          icon={<Pencil className="h-3.5 w-3.5" />}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => onDelete(item.id)}
+                          aria-label={`${isEn ? 'Delete' : 'Excluir'} ${item.title}`}
+                          className="text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                          icon={<Trash2 className="h-3.5 w-3.5" />}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))
@@ -360,6 +426,24 @@ export function DatedMilestonesSection({
                   ariaLabel={isEn ? 'End date' : 'Data de término'}
                 />
               </div>
+            </div>
+            <div>
+              <label htmlFor="milestone-status" className={FIELD_LABEL}>
+                Status
+              </label>
+              <Select
+                id="milestone-status"
+                value={getMilestoneStatus(draft)}
+                onChange={(e) =>
+                  setDraft({ ...draft, status: e.target.value as MilestoneStatus })
+                }
+              >
+                {MILESTONE_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {statusLabel(status)}
+                  </option>
+                ))}
+              </Select>
             </div>
             <div>
               <label htmlFor="milestone-category" className={FIELD_LABEL}>
