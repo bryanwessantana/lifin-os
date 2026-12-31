@@ -4,9 +4,13 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { useLifeOs } from '@/context/LifeOsContext';
+import type { RoutineCategoryScope } from '@/lib/routineCategories';
 import type { RoutineCategoryConfig, RoutineCategoryId } from '@/types/routine';
 
 interface RoutineCategoriesManagerProps {
+  /** Tarefas semanais e hábitos diários têm listas independentes. */
+  scope: RoutineCategoryScope;
   categories: Record<string, RoutineCategoryConfig>;
   onUpdateCategory: (
     id: RoutineCategoryId,
@@ -38,7 +42,7 @@ function CircleColorSwatch({
 }) {
   return (
     <label
-      title="Alterar cor"
+      title={ariaLabel}
       className="relative inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full ring-2 ring-inset ring-black/10 transition-transform hover:scale-105 dark:ring-white/20"
       style={{ backgroundColor: color }}
     >
@@ -54,11 +58,14 @@ function CircleColorSwatch({
 }
 
 export function RoutineCategoriesManager({
+  scope,
   categories,
   onUpdateCategory,
   onAddCategory,
   onDeleteCategory,
 }: RoutineCategoriesManagerProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState(PRESET_COLORS[0]);
 
@@ -77,10 +84,22 @@ export function RoutineCategoriesManager({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            Categorias da rotina
+            {scope === 'daily'
+              ? isEn
+                ? 'Daily habit categories'
+                : 'Categorias dos hábitos diários'
+              : isEn
+                ? 'Weekly categories'
+                : 'Categorias semanais'}
           </h3>
           <p className="text-[11px] text-[var(--text-muted)]">
-            Clique na cor circular para personalizar ou adicione novas categorias para tarefas, hábitos e grade horária.
+            {scope === 'daily'
+              ? isEn
+                ? 'Used only by daily habits. Weekly tasks have their own list.'
+                : 'Usadas só nos hábitos diários. As tarefas semanais têm uma lista própria.'
+              : isEn
+                ? 'Used by weekly tasks, the schedule and milestones. Daily habits have their own list.'
+                : 'Usadas nas tarefas semanais, na grade horária e nos marcos. Os hábitos diários têm uma lista própria.'}
           </p>
         </div>
       </div>
@@ -93,7 +112,7 @@ export function RoutineCategoriesManager({
           >
             <CircleColorSwatch
               color={cat.color}
-              ariaLabel={`Cor de ${cat.label}`}
+              ariaLabel={isEn ? `Color of ${cat.label}` : `Cor de ${cat.label}`}
               onChange={(color) =>
                 onUpdateCategory(cat.id, {
                   label: cat.label,
@@ -111,7 +130,7 @@ export function RoutineCategoriesManager({
                   color: cat.color,
                 })
               }
-              aria-label={`Nome da categoria ${cat.label}`}
+              aria-label={isEn ? `Category name ${cat.label}` : `Nome da categoria ${cat.label}`}
               className="min-w-0 flex-1"
             />
             {canDelete && (
@@ -119,8 +138,8 @@ export function RoutineCategoriesManager({
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => onDeleteCategory(cat.id)}
-                aria-label={`Remover categoria ${cat.label}`}
-                title="Remover categoria"
+                aria-label={isEn ? `Remove category ${cat.label}` : `Remover categoria ${cat.label}`}
+                title={isEn ? 'Remove category' : 'Remover categoria'}
                 className="shrink-0 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                 icon={<Trash2 className="h-3.5 w-3.5" />}
               />
@@ -135,7 +154,7 @@ export function RoutineCategoriesManager({
       >
         <CircleColorSwatch
           color={newColor}
-          ariaLabel="Cor da nova categoria"
+          ariaLabel={isEn ? 'New category color' : 'Cor da nova categoria'}
           onChange={setNewColor}
         />
         <Input
@@ -144,8 +163,16 @@ export function RoutineCategoriesManager({
           maxLength={36}
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
-          placeholder="Nova categoria (ex.: Projeto pessoal, Idiomas, Família…)"
-          aria-label="Nome da nova categoria"
+          placeholder={
+            scope === 'daily'
+              ? isEn
+                ? 'New category (e.g., Sleep, Reading…)'
+                : 'Nova categoria (ex.: Sono, Leitura…)'
+              : isEn
+                ? 'New category (e.g., Side project…)'
+                : 'Nova categoria (ex.: Projeto pessoal…)'
+          }
+          aria-label={isEn ? 'New category name' : 'Nome da nova categoria'}
           className="min-w-[180px] flex-1"
         />
         <Button
@@ -155,7 +182,7 @@ export function RoutineCategoriesManager({
           disabled={!newLabel.trim()}
           icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
         >
-          Adicionar categoria
+          {isEn ? 'Add category' : 'Adicionar categoria'}
         </Button>
       </form>
     </div>

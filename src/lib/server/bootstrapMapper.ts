@@ -13,6 +13,7 @@ import {
   sanitizePlanSubscription,
   type PlanSubscription,
 } from '@/lib/plans';
+import { DAILY_CATEGORIES_KEY } from '@/lib/routineCategories';
 import type { MonthTemplate } from '@/lib/templates';
 import { DEFAULT_DASHBOARD_CONFIG, type DashboardConfig } from '@/types/dashboard';
 import type {
@@ -356,13 +357,11 @@ export function mapDatabaseBootstrapToLifeOs(
   /* 2. RoutineData */
   const baseRoutine = createEmptyRoutineWeekData();
 
-  let mergedCategories: Record<string, RoutineCategoryConfig> = {
-    ...baseRoutine.categories,
-  };
-  if (isObject(prefs?.routineCategories) && Object.keys(prefs.routineCategories).length > 0) {
+  const parseCategories = (raw: unknown): Record<string, RoutineCategoryConfig> | undefined => {
+    if (!isObject(raw)) return undefined;
     const customMap: Record<string, RoutineCategoryConfig> = {};
-    for (const [key, val] of Object.entries(prefs.routineCategories)) {
-      if (!key.trim() || !isObject(val)) continue;
+    for (const [key, val] of Object.entries(raw)) {
+      if (!key.trim() || key === DAILY_CATEGORIES_KEY || !isObject(val)) continue;
       const id = key as RoutineCategoryId;
       const base = baseRoutine.categories[id];
       customMap[id] = {
@@ -373,10 +372,11 @@ export function mapDatabaseBootstrapToLifeOs(
         textClass: typeof val.textClass === 'string' ? val.textClass : base?.textClass ?? 'text-cyan-800',
       };
     }
-    if (Object.keys(customMap).length > 0) {
-      mergedCategories = customMap;
-    }
-  }
+    return Object.keys(customMap).length > 0 ? customMap : undefined;
+  };
+  const storedCategories = isObject(prefs?.routineCategories) ? prefs.routineCategories : {};
+  const mergedCategories = parseCategories(storedCategories) ?? { ...baseRoutine.categories };
+  const dailyCategories = parseCategories(storedCategories[DAILY_CATEGORIES_KEY]);
 
   const activeHabits = raw.dailyHabits
     .filter((h) => h.isActive)
@@ -551,6 +551,7 @@ export function mapDatabaseBootstrapToLifeOs(
     scheduleStartTime: (prefs?.scheduleStartTime as TimeSlot) || baseRoutine.scheduleStartTime,
     scheduleEndTime: (prefs?.scheduleEndTime as TimeSlot) || baseRoutine.scheduleEndTime,
     categories: mergedCategories,
+    ...(dailyCategories ? { dailyCategories } : {}),
     blocks,
     weeklyTasks: tasksByWeek.get(weekStartDate) ?? [],
     dailyTasks: buildHabitsForWeek(weekStartDate),

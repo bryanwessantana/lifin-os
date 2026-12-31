@@ -1,6 +1,7 @@
 import { formatBRL } from './format';
 import { getMonthLabel } from './months';
 import { FEATURE_LABELS, SEARCH_KIND_FEATURES, getRouteFeature, type FeatureId } from './plans';
+import { getDailyCategories } from './routineCategories';
 import type { FinanceYearData, MonthKey } from '../types/finance';
 import type { RoutineWeekData } from '../types/routine';
 
@@ -142,7 +143,7 @@ export function buildSearchIndex(
       id: `habit-${h.id}`,
       kind: 'habit',
       title: h.title,
-      subtitle: `Meta ${h.targetDaysPerWeek}x/semana · ${routine.categories[h.category]?.label ?? h.category}`,
+      subtitle: `Meta ${h.targetDaysPerWeek}x/semana · ${getDailyCategories(routine)[h.category]?.label ?? h.category}`,
       href: '/routine',
     });
   }

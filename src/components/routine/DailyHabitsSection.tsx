@@ -135,10 +135,11 @@ export function DailyHabitsSection({
       {isCatsOpen && (
         <CardContent className="border-b border-[var(--border-subtle)]">
           <RoutineCategoriesManager
+            scope="daily"
             categories={categories}
-            onUpdateCategory={updateRoutineCategory}
-            onAddCategory={addRoutineCategory}
-            onDeleteCategory={deleteRoutineCategory}
+            onUpdateCategory={(id, updates) => updateRoutineCategory(id, updates, 'daily')}
+            onAddCategory={(payload) => addRoutineCategory(payload, 'daily')}
+            onDeleteCategory={(id) => deleteRoutineCategory(id, 'daily')}
           />
         </CardContent>
       )}

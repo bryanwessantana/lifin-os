@@ -3,7 +3,6 @@
 import {
   Check,
   ChevronDown,
-  ChevronUp,
   Pencil,
   Percent,
   PiggyBank,
@@ -92,6 +91,7 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
     accountProfile,
   } = useLifeOs();
   const lang = accountProfile.language;
+  const isEn = lang === 'en';
 
   const [activeGoalId, setActiveGoalId] = useState<string | null>(null);
   const [movementType, setMovementType] = useState<GoalMovementType>('APORTE');
@@ -123,8 +123,8 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
   const [editPriority, setEditPriority] = useState<GoalPriority>('MEDIA');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Painel CDB / Caixinha aberto por meta
-  const [openCdbGoalId, setOpenCdbGoalId] = useState<string | null>(null);
+  // Detalhes (rendimento e movimentações) abertos por meta
+  const [openDetailsGoalId, setOpenDetailsGoalId] = useState<string | null>(null);
 
   const yieldConfigs = performancePrefs.goalYieldConfigs ?? {};
 
@@ -538,7 +538,7 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
             }
           />
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {goals.map((goal) => {
               const goalProg = calculateGoalProgress(goal);
               const balance = goalProg.accumulated;
@@ -547,7 +547,7 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
               const isOpen = activeGoalId === goal.id;
               const isEditing = editingGoalId === goal.id;
               const cdbConfig = getGoalCdbConfig(goal.id);
-              const isCdbOpen = openCdbGoalId === goal.id;
+              const isDetailsOpen = openDetailsGoalId === goal.id;
 
               const cdbResult = cdbConfig.enabled
                 ? calculateCdbMonthlyYield({
@@ -566,9 +566,9 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
               return (
                 <div
                   key={goal.id}
-                  className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-colors hover:border-[var(--border-strong)]"
+                  className="min-w-0 space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-colors hover:border-[var(--border-strong)]"
                 >
-                  <div className="space-y-3.5">
+                  <div className="space-y-2.5">
                     {isEditing ? (
                       <form
                         onSubmit={(e) => handleSaveEditGoal(e, goal.id)}
@@ -655,40 +655,20 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                         </div>
                       </form>
                     ) : (
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
                             <span
                               className="h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{ backgroundColor: goal.color }}
                             />
-                            <h3 className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
+                            <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]" title={goal.name}>
                               {goal.name}
                             </h3>
                           </div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            <Badge tone="neutral">{goal.category}</Badge>
-                            <Badge
-                              tone={
-                                goal.priority === 'ALTA'
-                                  ? 'rose'
-                                  : goal.priority === 'MEDIA'
-                                    ? 'amber'
-                                    : 'neutral'
-                              }
-                            >
-                              Prioridade {goal.priority.toLowerCase()}
-                            </Badge>
-                            {cdbConfig.enabled && (
-                              <Badge tone="emerald">
-                                <Percent className="h-2.5 w-2.5" aria-hidden="true" />
-                                {cdbConfig.cdiPercent}% CDI
-                              </Badge>
-                            )}
-                          </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="-mr-1.5 -mt-1 flex shrink-0 items-center">
                           <span className="mr-1 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
                             {formatPercent(progress)}
                           </span>
@@ -722,12 +702,52 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                               icon={<Trash2 className="h-3.5 w-3.5" />}
                             />
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setOpenDetailsGoalId(isDetailsOpen ? null : goal.id)}
+                            aria-expanded={isDetailsOpen}
+                            aria-label={
+                              isEn ? `Details of ${goal.name}` : `Detalhes de ${goal.name}`
+                            }
+                            title={
+                              isEn ? 'Yield and latest activity' : 'Rendimento e últimas movimentações'
+                            }
+                            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg px-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                          >
+                            <ChevronDown
+                              className={cn('h-4 w-4 transition-transform', isDetailsOpen && 'rotate-180')}
+                              aria-hidden="true"
+                            />
+                          </button>
                         </div>
                       </div>
                     )}
 
+                    {!isEditing && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone="neutral">{goal.category}</Badge>
+                            <Badge
+                              tone={
+                                goal.priority === 'ALTA'
+                                  ? 'rose'
+                                  : goal.priority === 'MEDIA'
+                                    ? 'amber'
+                                    : 'neutral'
+                              }
+                            >
+                              Prioridade {goal.priority.toLowerCase()}
+                            </Badge>
+                            {cdbConfig.enabled && (
+                              <Badge tone="emerald">
+                                <Percent className="h-2.5 w-2.5" aria-hidden="true" />
+                                {cdbConfig.cdiPercent}% CDI
+                              </Badge>
+                            )}
+                          </div>
+                    )}
+
                     {/* Barra de progresso suave */}
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                       <div
                         className="h-full rounded-full transition-all duration-300"
                         style={{
@@ -737,93 +757,45 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                       />
                     </div>
 
-                    <div className="grid grid-cols-3 gap-3 text-xs">
-                      <div>
-                        <span className="block text-[11px] text-[var(--text-muted)]">
-                          Acumulado
-                        </span>
-                        <span className="mt-0.5 block font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs tabular-nums">
+                      <span className="text-[var(--text-muted)]">
+                        <span className="font-mono text-sm font-semibold text-[var(--text-primary)]">
                           {formatBRL(balance)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[11px] text-[var(--text-muted)]">Meta</span>
-                        <span className="mt-0.5 block font-mono font-medium text-[var(--text-secondary)] tabular-nums">
-                          {formatBRL(goal.targetAmount)}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="block text-[11px] text-[var(--text-muted)]">
-                          {remaining === 0 ? 'Status' : 'Faltante'}
-                        </span>
-                        <span
-                          className={cn(
-                            'mt-0.5 block font-mono font-medium tabular-nums',
-                            remaining === 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-[var(--text-secondary)]',
-                          )}
-                        >
-                          {remaining === 0 ? 'Alcançada' : formatBRL(remaining)}
-                        </span>
-                      </div>
+                        </span>{' '}
+                        {isEn ? 'of' : 'de'} {formatBRL(goal.targetAmount)}
+                      </span>
+                      <span
+                        className={
+                          remaining === 0
+                            ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                            : 'text-[var(--text-secondary)]'
+                        }
+                      >
+                        {remaining === 0
+                          ? isEn
+                            ? 'Reached'
+                            : 'Alcançada'
+                          : `${isEn ? 'Left' : 'Faltam'} ${formatBRL(remaining)}`}
+                      </span>
                     </div>
 
-                    {/* Resumo de Rendimento CDB / Caixinha quando ativo */}
                     {cdbResult && (
-                      <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/6 p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
-                            <TrendingUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            Rendimento líquido est./mês
-                          </span>
-                          <span className="font-mono font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
-                            +{formatBRL(cdbResult.netMonthlyYield)}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
-                          <span>
-                            {cdbConfig.cdiPercent}% CDI ({cdbConfig.cdiAnnualRate.toFixed(2).replace('.', ',')}% a.a.) · IR{' '}
-                            {String(cdbConfig.irRatePercent).replace('.', ',')}%
-                          </span>
-                          <span className="font-mono tabular-nums">
-                            {remaining === 0
-                              ? 'Meta já atingida'
-                              : cdbResult.projectedMonthsToTarget !== null &&
-                                  cdbResult.projectedMonthsToTarget > 0
-                                ? `Falta ~${formatBRL(cdbResult.remainingAfterNextMonthYield)} próx. mês · ~${cdbResult.projectedMonthsToTarget} ${cdbResult.projectedMonthsToTarget === 1 ? 'mês' : 'meses'} só rendendo`
-                                : `Falta ~${formatBRL(cdbResult.remainingAfterNextMonthYield)} após próx. mês`}
-                          </span>
-                        </div>
-                      </div>
+                      <p className="flex flex-wrap items-center justify-between gap-x-3 text-[11px] text-emerald-700 dark:text-emerald-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <TrendingUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          {isEn ? 'Est. net yield/month' : 'Rendimento líquido est./mês'}
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          +{formatBRL(cdbResult.netMonthlyYield)}
+                        </span>
+                      </p>
                     )}
 
-                    {/* Configurador inline de Rendimento / CDB (Caixinha) */}
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45">
-                      <button
-                        type="button"
-                        onClick={() => setOpenCdbGoalId(isCdbOpen ? null : goal.id)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <TrendingUp className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                          Rendimento / CDB (Caixinha)
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                          {cdbConfig.enabled ? 'Ativo' : 'Opcional'}
-                          {isCdbOpen ? (
-                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </span>
-                      </button>
-
-                      {isCdbOpen && (
-                        <div className="space-y-3 border-t border-[var(--border-subtle)] px-3 py-3">
+                    {isDetailsOpen && (
+                      <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-medium text-[var(--text-primary)]">
-                              Rendimento ativo?
+                              {isEn ? 'CDB yield (savings box)' : 'Rendimento / CDB (Caixinha)'}
                             </span>
                             <Switch
                               checked={cdbConfig.enabled}
@@ -834,7 +806,9 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                             />
                           </div>
 
-                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                          {cdbConfig.enabled && (
+                          <>
+                          <div className="grid grid-cols-2 gap-2.5">
                             <div>
                               <label
                                 htmlFor={`cdb-pct-${goal.id}`}
@@ -881,7 +855,7 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                                 className="font-mono"
                               />
                             </div>
-                            <div>
+                            <div className="col-span-2">
                               <label
                                 htmlFor={`cdb-ir-${goal.id}`}
                                 className="mb-1 block text-[11px] text-[var(--text-muted)]"
@@ -906,11 +880,18 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                               </Select>
                             </div>
                           </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Últimas movimentações */}
+                          {cdbResult && (
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                            {remaining === 0
+                              ? 'Meta já atingida'
+                              : cdbResult.projectedMonthsToTarget !== null &&
+                                  cdbResult.projectedMonthsToTarget > 0
+                                ? `Falta ~${formatBRL(cdbResult.remainingAfterNextMonthYield)} próx. mês · ~${cdbResult.projectedMonthsToTarget} ${cdbResult.projectedMonthsToTarget === 1 ? 'mês' : 'meses'} só rendendo`
+                                : `Falta ~${formatBRL(cdbResult.remainingAfterNextMonthYield)} após próx. mês`}
+                            </p>
+                          )}
+                          </>
+                          )}
                     {recentMovements.length > 0 && (
                       <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
                         <span className="text-[11px] font-medium text-[var(--text-muted)]">
@@ -938,12 +919,14 @@ export function GoalsSection({ monthKey, goals, onAddGoalMovement }: GoalsSectio
                         ))}
                       </div>
                     )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Ação / Formulário inline */}
-                  <div className="border-t border-[var(--border-subtle)] pt-3.5">
+                  <div>
                     {!isOpen ? (
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Button
                           variant="secondary"
                           size="xs"

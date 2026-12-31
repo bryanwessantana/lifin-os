@@ -2,6 +2,7 @@
 
 import { BarChart3 } from 'lucide-react';
 import type { AnnualMonthPoint } from '@/lib/calculations';
+import { cn } from '@/lib/cn';
 import { formatBRL, formatPercent } from '@/lib/format';
 import { DEFAULT_SERIES_COLORS, type DashboardSeriesColors } from '@/types/dashboard';
 import type { MonthKey } from '@/types/finance';
@@ -322,6 +323,11 @@ export function AnnualMultiChart({
     );
   }
 
+  const describePoint = (pt: AnnualMonthPoint) =>
+    isEn
+      ? `${pt.shortLabel}: Income ${formatBRL(pt.incomes)} | Expenses ${formatBRL(pt.expenses)} | Surplus ${formatBRL(pt.surplus)}`
+      : `${pt.shortLabel}: Entradas ${formatBRL(pt.incomes)} | Saídas ${formatBRL(pt.expenses)} | Sobra ${formatBRL(pt.surplus)}`;
+
   const allValues = points.flatMap((p) => [p.incomes, p.expenses, p.surplus, 0]);
   const maxVal = Math.max(...allValues, 1000);
   const minVal = Math.min(...allValues, 0);
@@ -335,72 +341,61 @@ export function AnnualMultiChart({
 
     return (
       <div className="space-y-3">
-        <div className="overflow-x-auto px-1 pb-2 pt-1">
-          <div className="flex h-56 min-w-[640px] items-end justify-between gap-2 px-1 pt-4">
-            {points.map((pt) => {
-              const isSelected = pt.monthKey === selectedMonthKey;
-              const incH = Math.max(3, (pt.incomes / positiveMax) * 100);
-              const expH = Math.max(3, (pt.expenses / positiveMax) * 100);
-              const surH = Math.max(3, (Math.abs(pt.surplus) / positiveMax) * 100);
+        {/* Sem largura mínima: os 12 meses dividem o card e nada é cortado */}
+        <div className="grid grid-cols-12 sm:gap-1">
+          {points.map((pt) => {
+            const isSelected = pt.monthKey === selectedMonthKey;
+            const incH = Math.max(3, (pt.incomes / positiveMax) * 100);
+            const expH = Math.max(3, (pt.expenses / positiveMax) * 100);
+            const surH = Math.max(3, (Math.abs(pt.surplus) / positiveMax) * 100);
 
-              return (
-                <button
-                  key={pt.monthKey}
-                  type="button"
-                  onClick={() => onSelectMonth?.(pt.monthKey)}
-                  className={`group flex flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-xl p-1.5 transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--bg-elevated)] ring-1 ring-[var(--border-strong)]'
-                      : 'hover:bg-[var(--bg-elevated)]/70'
-                  }`}
-                  title={`${pt.shortLabel}: Entradas ${formatBRL(pt.incomes)} | Saídas ${formatBRL(pt.expenses)} | Sobra ${formatBRL(pt.surplus)}`}
-                >
-                  <div className="flex h-40 w-full items-end justify-center gap-1">
-                    <div
-                      className="w-2.5 rounded-t transition-all"
-                      style={{ height: `${incH}%`, backgroundColor: colors.incomes }}
-                    />
-                    <div
-                      className="w-2.5 rounded-t transition-all"
-                      style={{ height: `${expH}%`, backgroundColor: colors.expenses }}
-                    />
-                    <div
-                      className="w-2.5 rounded-t transition-all"
-                      style={{
-                        height: `${surH}%`,
-                        backgroundColor: pt.surplus >= 0 ? colors.surplus : '#f59e0b',
-                      }}
-                    />
-                  </div>
-                  <span
-                    className={`text-[11px] font-medium ${
-                      isSelected ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {pt.shortLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+            return (
+              <button
+                key={pt.monthKey}
+                type="button"
+                onClick={() => onSelectMonth?.(pt.monthKey)}
+                aria-pressed={isSelected}
+                className={cn(
+                  'flex min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-lg px-0.5 py-1.5 transition-colors',
+                  isSelected
+                    ? 'bg-[var(--bg-elevated)] ring-1 ring-inset ring-[var(--border-strong)]'
+                    : 'hover:bg-[var(--bg-elevated)]/70',
+                )}
+                title={describePoint(pt)}
+              >
+                <div className="flex h-40 w-full items-end justify-center gap-px sm:gap-0.5">
+                  <div
+                    className="min-w-0 max-w-2.5 flex-1 rounded-t transition-all"
+                    style={{ height: `${incH}%`, backgroundColor: colors.incomes }}
+                  />
+                  <div
+                    className="min-w-0 max-w-2.5 flex-1 rounded-t transition-all"
+                    style={{ height: `${expH}%`, backgroundColor: colors.expenses }}
+                  />
+                  <div
+                    className="min-w-0 max-w-2.5 flex-1 rounded-t transition-all"
+                    style={{
+                      height: `${surH}%`,
+                      backgroundColor: pt.surplus >= 0 ? colors.surplus : '#f59e0b',
+                    }}
+                  />
+                </div>
+                <MonthLabel label={pt.shortLabel} isSelected={isSelected} />
+              </button>
+            );
+          })}
         </div>
 
-        <AnnualLegend colors={colors} />
+        <AnnualLegend colors={colors} isEn={isEn} />
       </div>
     );
   }
 
-  // Line or Area chart (SVG)
-  const width = 760;
-  const height = 220;
-  const padX = 28;
-  const padY = 20;
-  const innerW = width - padX * 2;
-  const innerH = height - padY * 2;
-
-  const getX = (index: number) =>
-    padX + (index / Math.max(1, points.length - 1)) * innerW;
-  const getY = (val: number) => padY + ((maxVal - val) / range) * innerH;
+  // Linhas e áreas: o SVG estica até a largura do card; pontos e rótulos ficam em HTML,
+  // para não deformar nem encolher junto com ele.
+  const padY = 5;
+  const getX = (index: number) => ((index + 0.5) / points.length) * 100;
+  const getY = (val: number) => padY + ((maxVal - val) / range) * (100 - padY * 2);
   const zeroY = getY(0);
 
   const buildPolyline = (values: number[]) =>
@@ -419,114 +414,130 @@ export function AnnualMultiChart({
   const surplusVals = points.map((p) => p.surplus);
   const isArea = chartType === 'area';
 
+  const series = [
+    { key: 'incomes', values: incomesVals, color: colors.incomes, fillOpacity: 0.14 },
+    { key: 'expenses', values: expensesVals, color: colors.expenses, fillOpacity: 0.12 },
+    { key: 'surplus', values: surplusVals, color: colors.surplus, fillOpacity: 0.16 },
+  ] as const;
+
   return (
     <div className="space-y-3">
-      <div className="overflow-x-auto">
-        <svg viewBox={`0 0 ${width} ${height + 24}`} className="h-60 w-full min-w-[600px]">
-          <line
-            x1={padX}
-            y1={zeroY}
-            x2={width - padX}
-            y2={zeroY}
-            stroke="var(--border-strong)"
-            strokeDasharray="4 4"
-            strokeWidth="1"
-          />
-
-          {[0.25, 0.5, 0.75].map((ratio) => {
-            const y = padY + ratio * innerH;
-            return (
-              <line
-                key={ratio}
-                x1={padX}
-                y1={y}
-                x2={width - padX}
-                y2={y}
-                stroke="var(--border-subtle)"
-                strokeWidth="1"
-              />
-            );
-          })}
-
-          {isArea && (
-            <>
-              <path d={buildAreaPath(incomesVals)} fill={colors.incomes} fillOpacity="0.14" />
-              <path d={buildAreaPath(expensesVals)} fill={colors.expenses} fillOpacity="0.12" />
-              <path d={buildAreaPath(surplusVals)} fill={colors.surplus} fillOpacity="0.16" />
-            </>
-          )}
-
-          <polyline
-            fill="none"
-            stroke={colors.incomes}
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-            points={buildPolyline(incomesVals)}
-          />
-          <polyline
-            fill="none"
-            stroke={colors.expenses}
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-            points={buildPolyline(expensesVals)}
-          />
-          <polyline
-            fill="none"
-            stroke={colors.surplus}
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-            points={buildPolyline(surplusVals)}
-          />
-
-          {points.map((pt, idx) => {
-            const x = getX(idx);
-            const isSelected = pt.monthKey === selectedMonthKey;
-
-            return (
-              <g
-                key={pt.monthKey}
-                className="cursor-pointer"
-                onClick={() => onSelectMonth?.(pt.monthKey)}
-              >
-                {isSelected && (
-                  <line
-                    x1={x}
-                    y1={padY}
-                    x2={x}
-                    y2={height - padY}
-                    stroke={colors.surplus}
-                    strokeOpacity="0.35"
-                    strokeWidth="1.5"
-                  />
-                )}
-                <circle cx={x} cy={getY(pt.incomes)} r={isSelected ? 5 : 3.5} fill={colors.incomes} />
-                <circle
-                  cx={x}
-                  cy={getY(pt.expenses)}
-                  r={isSelected ? 5 : 3.5}
-                  fill={colors.expenses}
+      <div className="relative">
+        <div className="relative h-44">
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            {[0.25, 0.5, 0.75].map((ratio) => {
+              const y = padY + ratio * (100 - padY * 2);
+              return (
+                <line
+                  key={ratio}
+                  x1={0}
+                  y1={y}
+                  x2={100}
+                  y2={y}
+                  stroke="var(--border-subtle)"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
                 />
-                <circle cx={x} cy={getY(pt.surplus)} r={isSelected ? 5 : 3.5} fill={colors.surplus} />
-                <text
-                  x={x}
-                  y={height + 14}
-                  textAnchor="middle"
-                  className={
-                    isSelected
-                      ? 'fill-[var(--text-primary)] text-[11px] font-semibold'
-                      : 'fill-[var(--text-muted)] text-[11px]'
-                  }
-                >
-                  {pt.shortLabel}
-                </text>
-              </g>
+              );
+            })}
+            <line
+              x1={0}
+              y1={zeroY}
+              x2={100}
+              y2={zeroY}
+              stroke="var(--border-strong)"
+              strokeDasharray="4 4"
+              strokeWidth="1"
+              vectorEffect="non-scaling-stroke"
+            />
+            {isArea &&
+              series.map((s) => (
+                <path
+                  key={s.key}
+                  d={buildAreaPath(s.values)}
+                  fill={s.color}
+                  fillOpacity={s.fillOpacity}
+                />
+              ))}
+            {series.map((s) => (
+              <polyline
+                key={s.key}
+                fill="none"
+                stroke={s.color}
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                points={buildPolyline(s.values)}
+              />
+            ))}
+          </svg>
+          {series.map((s) =>
+            s.values.map((value, idx) => (
+              <span
+                key={`${s.key}-${points[idx].monthKey}`}
+                aria-hidden="true"
+                className={cn(
+                  'absolute -translate-x-1/2 -translate-y-1/2 rounded-full',
+                  points[idx].monthKey === selectedMonthKey ? 'h-2.5 w-2.5' : 'h-1.5 w-1.5',
+                )}
+                style={{
+                  left: `${getX(idx)}%`,
+                  top: `${getY(value)}%`,
+                  backgroundColor: s.color,
+                }}
+              />
+            )),
+          )}
+        </div>
+        <div className="h-7" aria-hidden="true" />
+
+        {/* Coluna clicável de cada mês, sobre o gráfico */}
+        <div className="absolute inset-0 grid grid-cols-12">
+          {points.map((pt) => {
+            const isSelected = pt.monthKey === selectedMonthKey;
+            return (
+              <button
+                key={pt.monthKey}
+                type="button"
+                onClick={() => onSelectMonth?.(pt.monthKey)}
+                aria-pressed={isSelected}
+                title={describePoint(pt)}
+                className={cn(
+                  'flex min-w-0 cursor-pointer items-end justify-center rounded-lg pb-1.5 transition-colors',
+                  isSelected
+                    ? 'bg-[var(--text-primary)]/5 ring-1 ring-inset ring-[var(--border-strong)]'
+                    : 'hover:bg-[var(--text-primary)]/5',
+                )}
+              >
+                <MonthLabel label={pt.shortLabel} isSelected={isSelected} />
+              </button>
             );
           })}
-        </svg>
+        </div>
       </div>
 
       <AnnualLegend colors={colors} isEn={isEn} />
     </div>
+  );
+}
+
+function MonthLabel({ label, isSelected }: { label: string; isSelected: boolean }) {
+  return (
+    <span
+      className={cn(
+        'text-[10px] sm:text-[11px]',
+        isSelected
+          ? 'font-semibold text-[var(--text-primary)]'
+          : 'font-medium text-[var(--text-muted)]',
+      )}
+    >
+      {label}
+    </span>
   );
 }
 

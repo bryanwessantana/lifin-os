@@ -21,6 +21,7 @@ import {
   type PlanMonthTemplateInput,
 } from './months';
 import type { FeatureId } from './plans';
+import { getDailyCategories } from './routineCategories';
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -477,7 +478,7 @@ export function previewAction(action: AssistantAction, state: AssistantState, ct
         verb: 'Criar hábito',
         summary: action.title,
         changes: [
-          { label: 'Categoria', after: routine.categories[action.category]?.label ?? action.category },
+          { label: 'Categoria', after: getDailyCategories(routine)[action.category]?.label ?? action.category },
           { label: 'Meta', after: `${action.targetDaysPerWeek}x por semana` },
         ],
         error,
