@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import Stripe from 'stripe';
 import { db } from '@/db';
 import { subscriptions } from '@/db/schema';
+import { parseCheckoutPlanSlug } from '@/lib/planCheckoutIntent';
 import {
   ADD_ONS,
   ALL_FEATURES,
@@ -80,15 +81,10 @@ export function getStripeWebhookSecret(): string | null {
   return process.env.STRIPE_WEBHOOK_SECRET?.trim() || null;
 }
 
-/** Normaliza `planId` vindo do cliente (`complete` -> `full`). */
+/** Normaliza `planId` vindo do cliente (`complete`/`completo` -> `full`, `rotina` -> `routine`, `financas` -> `finance`). */
 export function normalizeCheckoutPlanId(raw: unknown): PlanTier | null {
   if (typeof raw !== 'string') return null;
-  const cleaned = raw.trim().toLowerCase();
-  if (cleaned === 'finance') return 'finance';
-  if (cleaned === 'routine') return 'routine';
-  if (cleaned === 'full' || cleaned === 'complete') return 'full';
-  if (cleaned === 'custom') return 'custom';
-  return null;
+  return parseCheckoutPlanSlug(raw);
 }
 
 /** Valida o corpo de `POST /api/stripe/checkout`. */
@@ -144,7 +140,7 @@ export function validateStripeCheckoutInput(
   };
 }
 
-/** Resolve um Price ID pré-cadastrado no Stripe via variáveis de ambiente (opcional). */
+/** Resolve um Price ID pré-cadastrado no Stripe via variáveis de ambiente (alinhado ao `.env.example`). */
 export function resolveConfiguredPlanPriceId(
   planTier: Exclude<PlanTier, 'custom'>,
   billingCycle: BillingCycle,
@@ -152,16 +148,22 @@ export function resolveConfiguredPlanPriceId(
 ): string | null {
   const map: Record<Exclude<PlanTier, 'custom'>, Record<BillingCycle, string | undefined>> = {
     finance: {
-      monthly: env.STRIPE_PRICE_FINANCE_MONTHLY,
-      annual: env.STRIPE_PRICE_FINANCE_ANNUAL,
+      monthly: env.STRIPE_PRICE_FINANCE_MONTHLY || env.STRIPE_PRICE_FINANCAS_MONTHLY,
+      annual: env.STRIPE_PRICE_FINANCE_ANNUAL || env.STRIPE_PRICE_FINANCAS_ANNUAL,
     },
     routine: {
-      monthly: env.STRIPE_PRICE_ROUTINE_MONTHLY,
-      annual: env.STRIPE_PRICE_ROUTINE_ANNUAL,
+      monthly: env.STRIPE_PRICE_ROUTINE_MONTHLY || env.STRIPE_PRICE_ROTINA_MONTHLY,
+      annual: env.STRIPE_PRICE_ROUTINE_ANNUAL || env.STRIPE_PRICE_ROTINA_ANNUAL,
     },
     full: {
-      monthly: env.STRIPE_PRICE_FULL_MONTHLY,
-      annual: env.STRIPE_PRICE_FULL_ANNUAL,
+      monthly:
+        env.STRIPE_PRICE_FULL_MONTHLY ||
+        env.STRIPE_PRICE_COMPLETE_MONTHLY ||
+        env.STRIPE_PRICE_COMPLETO_MONTHLY,
+      annual:
+        env.STRIPE_PRICE_FULL_ANNUAL ||
+        env.STRIPE_PRICE_COMPLETE_ANNUAL ||
+        env.STRIPE_PRICE_COMPLETO_ANNUAL,
     },
   };
   return map[planTier][billingCycle]?.trim() || null;

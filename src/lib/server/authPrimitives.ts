@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { PlanCheckoutIntent } from '@/lib/planCheckoutIntent';
 import type { AuthProviderId, IntegrationId } from '@/types/settings';
 
 export const SESSION_COOKIE_SECURE_NAME = '__Host-lifin_session';
@@ -26,6 +27,8 @@ export interface OAuthTransactionPayload {
   integrationIds?: IntegrationId[];
   /** Escopos internos solicitados por integração no fluxo em lote. */
   requestedScopesByIntegration?: Record<string, string[]>;
+  /** Intenção de assinatura preservada de `/` ou `/planos` até o pós-login. */
+  planIntent?: PlanCheckoutIntent;
   userId?: string;
 }
 

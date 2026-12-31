@@ -3,19 +3,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { db, isDatabaseConfigured } from '@/db';
 import { subscriptions } from '@/db/schema';
 import { getBillingProvider } from '@/lib/providers/billing';
-import { requireSession } from '@/lib/server/auth';
+import { requireSession, resolveRequestOrigin } from '@/lib/server/auth';
 import { STRIPE_TRIAL_DAYS, validateStripeCheckoutInput } from '@/lib/server/stripe';
 
 function resolveAppOrigin(request: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // fallback para origin da requisição
-    }
-  }
-  return request.nextUrl.origin;
+  return resolveRequestOrigin(request);
 }
 
 export async function POST(request: NextRequest) {
