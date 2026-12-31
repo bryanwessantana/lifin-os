@@ -253,6 +253,7 @@ export async function POST(request: Request) {
       performancePrefs: hydrated.performancePrefs,
       selectedMonthKey: activeMonthKey,
       todayIso,
+      userMessage: message,
     });
 
     const rawAiPref =
@@ -357,6 +358,7 @@ export async function POST(request: Request) {
           reply: localRes.reply,
           actions: localRes.actions,
           insights: localRes.insights,
+          period: localRes.period,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -411,6 +413,7 @@ export async function POST(request: Request) {
 
     const parsedVision = parseAssistantChatResponse(visionOutcome.chatResult.content, {
       userMessage: message,
+      context: contextSnapshot,
       selectedMonthKey: contextSnapshot.selectedMonthKey,
       todayIso: contextSnapshot.today,
     });
@@ -426,6 +429,7 @@ export async function POST(request: Request) {
         reply: parsedVision.reply,
         actions: parsedVision.actions,
         insights: parsedVision.insights,
+        period: parsedVision.period,
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -495,6 +499,7 @@ export async function POST(request: Request) {
           reply: localRes.reply,
           actions: localRes.actions,
           insights: localRes.insights,
+          period: localRes.period,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -507,6 +512,7 @@ export async function POST(request: Request) {
 
   const parsed = parseAssistantChatResponse(chatResult.content, {
     userMessage: message,
+    context: contextSnapshot,
     selectedMonthKey: contextSnapshot.selectedMonthKey,
     todayIso: contextSnapshot.today,
   });
@@ -522,6 +528,7 @@ export async function POST(request: Request) {
       reply: parsed.reply,
       actions: parsed.actions,
       insights: parsed.insights,
+      period: parsed.period,
     },
     { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );

@@ -1,5 +1,6 @@
 import { encodeCostCenterNote, extractCostCenter } from './costCenters';
 import { ensureMonthRecord } from './dateUtils';
+import { encodeForecastNote, extractForecast } from './forecast';
 import { isSameFixedExpense, isSameFixedSeries, moveDateToMonth, shiftMonthKey } from './months';
 import { encodeCustomPaymentNote, extractCustomPaymentName } from './paymentMethods';
 import type {
@@ -88,11 +89,14 @@ function futureExpenses(data: FinanceYearData, after: MonthKey): ExpenseItem[] {
     .flatMap((key) => data.months[key].expenses);
 }
 
-/** Mantém só as tags de forma de pagamento e centro de custo; anotações do mês não se repetem. */
+/** Mantém só as tags de forma de pagamento, centro de custo e previsão; anotações do mês não se repetem. */
 function recurringNotes(notes: string | undefined): string | undefined {
-  return encodeCostCenterNote(
-    extractCostCenter(notes),
-    encodeCustomPaymentNote(extractCustomPaymentName(notes) ?? undefined),
+  return encodeForecastNote(
+    extractForecast(notes),
+    encodeCostCenterNote(
+      extractCostCenter(notes),
+      encodeCustomPaymentNote(extractCustomPaymentName(notes) ?? undefined),
+    ),
   );
 }
 
@@ -218,6 +222,10 @@ function diffOccurrence(
   let notes = exp.notes;
   if (pmChanged) notes = encodeCustomPaymentNote(nextPm ?? undefined, notes);
   if (nextCc !== extractCostCenter(before.notes)) notes = encodeCostCenterNote(nextCc, notes);
+  const nextForecast = extractForecast(after.notes);
+  if (nextForecast !== extractForecast(before.notes)) {
+    notes = encodeForecastNote(nextForecast, notes);
+  }
   if (notes !== exp.notes) changes.notes = notes;
 
   if (after.fixedBillId && exp.fixedBillId !== after.fixedBillId) {

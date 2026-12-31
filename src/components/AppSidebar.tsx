@@ -130,7 +130,7 @@ export function AppSidebar() {
 
       <div className="mx-2 border-t border-[var(--border-subtle)]/70" aria-hidden="true" />
 
-      {/* Bloco 2: Rotina, Grade Horária, Performance */}
+      {/* Bloco 2: Rotina, Grade Horária, Marcos & Prazos, Performance */}
       <div className="space-y-1">{routineGroup.map((item) => renderNavItem(item, collapsed))}</div>
 
       <div className="mx-2 border-t border-[var(--border-subtle)]/70" aria-hidden="true" />
@@ -368,7 +368,10 @@ export function AppSidebar() {
           const aiLocked = !entitlements.can('aiAssistant');
 
           const renderBottomSlot = (item: NavItem) => {
-            const active = isActivePath(pathname, item.href);
+            // Na barra inferior, "Rotina" representa também Grade Horária e Marcos & Prazos
+            const active =
+              isActivePath(pathname, item.href) ||
+              (item.href === '/routine' && pathname.startsWith('/routine/'));
             const Icon = item.icon;
             const locked = !!item.feature && !entitlements.can(item.feature);
             const mobileKey = MOBILE_I18N_KEYS[item.href] ?? item.i18nKey;
