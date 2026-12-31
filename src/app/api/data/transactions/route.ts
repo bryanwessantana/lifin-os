@@ -41,8 +41,14 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  let movementId = data.goalMovementId;
-  if (data.kind === 'EXPENSE' && data.goalId && data.status === 'PAGO' && Number(data.amount) > 0) {
+  // Saída pendente ainda não tem movimento na meta: gravar o ID violaria a chave estrangeira
+  const hasMovement =
+    data.kind === 'EXPENSE' &&
+    Boolean(data.goalId) &&
+    data.status === 'PAGO' &&
+    Number(data.amount) > 0;
+  let movementId = hasMovement ? data.goalMovementId : null;
+  if (hasMovement && data.goalId) {
     const [mov] = await db
       .insert(goalMovements)
       .values({
@@ -106,7 +112,9 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'validation_error', message: parsed.error }, { status: 400 });
   }
 
-  const { id, updates } = parsed.data;
+  const { id } = parsed.data;
+  // O movimento é criado mais abaixo; até lá o ID informado não pode ser gravado (FK)
+  const { goalMovementId: requestedMovementId, ...updates } = parsed.data.updates;
   const existingRows = await db
     .select()
     .from(transactions)
@@ -176,7 +184,7 @@ export async function PATCH(request: NextRequest) {
         const [mov] = await db
           .insert(goalMovements)
           .values({
-            ...(updated.goalMovementId ? { id: updated.goalMovementId } : {}),
+            ...(requestedMovementId ? { id: requestedMovementId } : {}),
             userId,
             goalId: updated.goalId,
             monthKey: updated.monthKey,

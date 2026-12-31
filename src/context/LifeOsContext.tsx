@@ -1122,6 +1122,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     request: () => Promise<unknown>,
     changes: RecurrenceChanges,
     prevSnapshot: FinanceYearData,
+    rollback: () => void = () => setFinanceData(prevSnapshot),
   ) => {
     let sourceSaved = false;
     persistCloud(
@@ -1130,7 +1131,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         await request();
         sourceSaved = true;
       },
-      () => setFinanceData(prevSnapshot),
+      rollback,
     );
     if (!hasRecurrenceChanges(changes)) return;
 
@@ -1188,10 +1189,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
 
   const addTransaction = (payload: NewTransactionPayload) => {
     const prevSnapshot = financeData;
-    const stamp = Date.now();
+    // ID único mesmo quando vários lançamentos são criados no mesmo milissegundo
     const id = isCloudSession
       ? makeCloudUuid()
-      : `${payload.kind === 'INCOME' ? 'inc' : 'exp'}-${stamp}`;
+      : createLocalId(payload.kind === 'INCOME' ? 'inc' : 'exp');
     const targetMonthKey: MonthKey = isValidIsoDate(payload.date)
       ? (payload.date.slice(0, 7) as MonthKey)
       : selectedMonthKey;
@@ -1207,7 +1208,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     const linkedMovId = linkedGoalId
       ? isCloudSession
         ? makeCloudUuid()
-        : `mov-tx-${stamp}`
+        : `mov-tx-${id}`
       : undefined;
 
     const expense: ExpenseItem = {
@@ -1312,6 +1313,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           }),
         recurrence,
         prevSnapshot,
+        // Remove só este lançamento: outros criados em sequência podem já estar salvos
+        () =>
+          setFinanceData((prev) => {
+            const monthRec = prev.months[targetMonthKey];
+            if (!monthRec) return prev;
+            return {
+              ...prev,
+              goals: syncGoalsWithExpense(prev.goals, expense, { remove: true }),
+              months: {
+                ...prev.months,
+                [targetMonthKey]: {
+                  ...monthRec,
+                  incomes: monthRec.incomes.filter((i) => i.id !== id),
+                  expenses: monthRec.expenses.filter((e) => e.id !== id),
+                },
+              },
+            };
+          }),
       );
     }
   };

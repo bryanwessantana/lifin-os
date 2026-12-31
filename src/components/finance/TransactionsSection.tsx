@@ -16,7 +16,7 @@ import {
 import { Fragment, useCallback, useState } from 'react';
 import { ImportDataModal } from './ImportDataModal';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
 import { DatePicker } from '@/components/ui/DatePicker';
@@ -42,6 +42,14 @@ import {
   extractCostCenter,
 } from '@/lib/costCenters';
 import { calculateDueAlerts, formatDueBadgeText } from '@/lib/dueAlerts';
+import {
+  FORECAST_FLAGS,
+  getPlanningLabel,
+  getPlanningValue,
+  isForecastFlag,
+  resolvePlanning,
+  type PlanningValue,
+} from '@/lib/forecast';
 import { formatBRL, formatDateBR } from '@/lib/format';
 import {
   CURRENT_PAYMENT_VALUE,
@@ -111,7 +119,7 @@ const BASE_PAYMENT_METHODS: PaymentMethod[] = [
 
 type TypeFilter = 'TODOS' | 'ENTRADAS' | 'SAIDAS' | 'FIXAS';
 type StatusFilter = 'TODOS' | TransactionStatus;
-type PlannedFilter = 'TODOS' | 'PLANEJADO' | 'NAO_PLANEJADO';
+type PlannedFilter = 'TODOS' | PlanningValue;
 
 export interface NewTransactionPayload {
   kind: 'INCOME' | 'EXPENSE';
@@ -182,6 +190,32 @@ function PaymentMethodOptions({
   );
 }
 
+/** Estimativa e Standby só fazem sentido enquanto o lançamento está pendente. */
+function PlanningOptions({ isEn, withForecast = true }: { isEn: boolean; withForecast?: boolean }) {
+  const values: PlanningValue[] = [
+    'PLANEJADO',
+    'NAO_PLANEJADO',
+    ...(withForecast ? FORECAST_FLAGS : []),
+  ];
+  return values.map((value) => (
+    <option key={value} value={value}>
+      {getPlanningLabel(value, isEn)}
+    </option>
+  ));
+}
+
+const PLANNING_TONES: Record<PlanningValue, BadgeTone> = {
+  PLANEJADO: 'neutral',
+  NAO_PLANEJADO: 'amber',
+  ESTIMATIVA: 'cyan',
+  STANDBY: 'violet',
+};
+
+function PlanningBadge({ row, isEn }: { row: UnifiedRow; isEn: boolean }) {
+  const value = getPlanningValue(row);
+  return <Badge tone={PLANNING_TONES[value]}>{getPlanningLabel(value, isEn)}</Badge>;
+}
+
 interface UnifiedRow {
   id: string;
   kind: 'INCOME' | 'EXPENSE';
@@ -246,7 +280,7 @@ export function TransactionsSection({
   const [saveCustomPaymentPref, setSaveCustomPaymentPref] = useState(false);
   const [date, setDate] = useState(`${monthKey}-01`);
   const [status, setStatus] = useState<TransactionStatus>('PAGO');
-  const [isPlanned, setIsPlanned] = useState(true);
+  const [planning, setPlanning] = useState<PlanningValue>('PLANEJADO');
   const [isFixed, setIsFixed] = useState(false);
   const [costCenter, setCostCenter] = useState('');
 
@@ -254,7 +288,7 @@ export function TransactionsSection({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editAmount, setEditAmount] = useState('');
   const [editDate, setEditDate] = useState('');
-  const [editPlanned, setEditPlanned] = useState(true);
+  const [editPlanning, setEditPlanning] = useState<PlanningValue>('PLANEJADO');
   const [editDescription, setEditDescription] = useState('');
   const [editCategory, setEditCategory] = useState<string>('');
   const [editCustomCategory, setEditCustomCategory] = useState('');
@@ -348,9 +382,10 @@ export function TransactionsSection({
     }
 
     const pmNote = encodeCustomPaymentNote(finalCustomPmName);
-    const combinedNotes = isBusinessWorkspace
-      ? encodeCostCenterNote(costCenter, pmNote)
-      : pmNote;
+    const plan = resolvePlanning(
+      planning,
+      isBusinessWorkspace ? encodeCostCenterNote(costCenter, pmNote) : pmNote,
+    );
 
     onAddTransaction({
       kind,
@@ -360,13 +395,13 @@ export function TransactionsSection({
       paymentMethod: finalPaymentMethod,
       date: date || `${monthKey}-15`,
       status,
-      isPlanned,
+      isPlanned: plan.isPlanned,
       isFixed: kind === 'EXPENSE' ? isFixed : false,
       goalId:
         kind === 'EXPENSE' && resolvedCategory === 'Reserva / Metas'
           ? goalId || financeData.goals[0]?.id || ''
           : undefined,
-      notes: combinedNotes,
+      notes: plan.notes,
     });
 
     setDescription('');
@@ -377,6 +412,7 @@ export function TransactionsSection({
     setSaveCustomPaymentPref(false);
     setGoalId('');
     setCostCenter('');
+    setPlanning('PLANEJADO');
     setIsFormOpen(false);
   };
 
@@ -395,7 +431,7 @@ export function TransactionsSection({
     setEditIsFixed(row.isFixed);
     setEditAmount(String(row.amount));
     setEditDate(row.date);
-    setEditPlanned(row.isPlanned);
+    setEditPlanning(getPlanningValue(row));
     setEditGoalId(row.goalId ?? '');
     setEditCostCenter(row.costCenter ?? '');
   };
@@ -415,6 +451,9 @@ export function TransactionsSection({
     let nextNotes = row.notes;
     if (payment) nextNotes = encodeCustomPaymentNote(payment.customName, nextNotes);
     if (isBusinessWorkspace) nextNotes = encodeCostCenterNote(editCostCenter, nextNotes);
+    if (editPlanning !== getPlanningValue(row)) {
+      nextNotes = resolvePlanning(editPlanning, nextNotes).notes;
+    }
 
     const resolvedEditCat =
       editCategory === 'Outros' && editCustomCategory.trim()
@@ -424,7 +463,7 @@ export function TransactionsSection({
     const updates: TransactionUpdates = {
       amount: parsed,
       date: editDate || row.date,
-      isPlanned: editPlanned,
+      isPlanned: editPlanning !== 'NAO_PLANEJADO',
       description: editDescription.trim() || row.description,
       category: resolvedEditCat as IncomeCategory | ExpenseCategory,
       ...(row.kind === 'EXPENSE' ? { isFixed: editIsFixed } : {}),
@@ -541,8 +580,11 @@ export function TransactionsSection({
     if (typeFilter === 'FIXAS' && (!row.isFixed || row.kind !== 'EXPENSE')) return false;
 
     if (statusFilter !== 'TODOS' && row.status !== statusFilter) return false;
-    if (plannedFilter === 'PLANEJADO' && !row.isPlanned) return false;
-    if (plannedFilter === 'NAO_PLANEJADO' && row.isPlanned) return false;
+    if (plannedFilter !== 'TODOS') {
+      const matches =
+        plannedFilter === 'PLANEJADO' ? row.isPlanned : getPlanningValue(row) === plannedFilter;
+      if (!matches) return false;
+    }
 
     if (isBusinessWorkspace && costCenterFilter !== 'TODOS') {
       if (costCenterFilter === '__NONE__') {
@@ -807,7 +849,12 @@ export function TransactionsSection({
                   id="tx-new-status"
                   selectSize="sm"
                   value={status}
-                  onChange={(e) => setStatus(e.target.value as TransactionStatus)}
+                  onChange={(e) => {
+                    const next = e.target.value as TransactionStatus;
+                    setStatus(next);
+                    // Lançamento pago não é mais uma previsão
+                    if (next === 'PAGO' && isForecastFlag(planning)) setPlanning('PLANEJADO');
+                  }}
                 >
                   <option value="PAGO">Pago</option>
                   <option value="PENDENTE">Pendente</option>
@@ -824,11 +871,14 @@ export function TransactionsSection({
                 <Select
                   id="tx-new-plan"
                   selectSize="sm"
-                  value={isPlanned ? 'PLANEJADO' : 'NAO_PLANEJADO'}
-                  onChange={(e) => setIsPlanned(e.target.value === 'PLANEJADO')}
+                  value={planning}
+                  onChange={(e) => {
+                    const next = e.target.value as PlanningValue;
+                    setPlanning(next);
+                    if (isForecastFlag(next)) setStatus('PENDENTE');
+                  }}
                 >
-                  <option value="PLANEJADO">Planejado</option>
-                  <option value="NAO_PLANEJADO">Não planejado</option>
+                  <PlanningOptions isEn={isEn} />
                 </Select>
               </div>
 
@@ -997,9 +1047,8 @@ export function TransactionsSection({
                   onChange={(e) => setPlannedFilter(e.target.value as PlannedFilter)}
                   className="w-full min-w-0 truncate pl-2.5 pr-7 text-xs"
                 >
-                  <option value="TODOS">Planejamento: Todos</option>
-                  <option value="PLANEJADO">Planejado</option>
-                  <option value="NAO_PLANEJADO">Não planejado</option>
+                  <option value="TODOS">{isEn ? 'Planning: All' : 'Planejamento: Todos'}</option>
+                  <PlanningOptions isEn={isEn} />
                 </Select>
               </div>
             </div>
@@ -1123,7 +1172,7 @@ export function TransactionsSection({
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => onToggleStatus(row.kind, row.id)}
@@ -1133,9 +1182,7 @@ export function TransactionsSection({
                             {isPaid ? 'Pago' : 'Pendente'}
                           </Badge>
                         </button>
-                        <Badge tone={row.isPlanned ? 'neutral' : 'amber'}>
-                          {row.isPlanned ? 'Planejado' : 'Não planejado'}
-                        </Badge>
+                        <PlanningBadge row={row} isEn={isEn} />
                         {row.costCenter && (
                           <Badge tone="violet">{row.costCenter}</Badge>
                         )}
@@ -1389,19 +1436,14 @@ export function TransactionsSection({
                           {isEditing ? (
                             <Select
                               selectSize="sm"
-                              value={editPlanned ? 'PLANEJADO' : 'NAO_PLANEJADO'}
-                              onChange={(e) =>
-                                setEditPlanned(e.target.value === 'PLANEJADO')
-                              }
+                              value={editPlanning}
+                              onChange={(e) => setEditPlanning(e.target.value as PlanningValue)}
                               aria-label="Planejamento do lançamento"
                             >
-                              <option value="PLANEJADO">Planejado</option>
-                              <option value="NAO_PLANEJADO">Não planejado</option>
+                              <PlanningOptions isEn={isEn} withForecast={!isPaid} />
                             </Select>
                           ) : (
-                            <Badge tone={row.isPlanned ? 'neutral' : 'amber'}>
-                              {row.isPlanned ? 'Planejado' : 'Não planejado'}
-                            </Badge>
+                            <PlanningBadge row={row} isEn={isEn} />
                           )}
                         </TableCell>
 
