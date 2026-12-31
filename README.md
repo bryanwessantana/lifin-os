@@ -131,6 +131,7 @@ flowchart LR
 | `/goals` | Reservas, investimentos e metas financeiras com projeção de CDB / % CDI |
 | `/routine` | Foco da semana: tarefas semanais e hábitos diários |
 | `/routine/schedule` | Grade horária semanal (blocos de 30 min com *drag & drop* e redimensionamento) |
+| `/routine/milestones` | Marcos & Prazos: eventos com data real, em ordem cronológica e com filtro por mês/ano |
 | `/routine/plans` | Planos de treino, estudos, metas de performance e Roadmap Visual |
 | `/performance` | Consolidação de metas financeiras, aderência da rotina e evolução trimestral (`Q1–Q4`) |
 | `/assistant` | Assistente IA em tela cheia (texto, voz, visão condicional, pastas e prévia com Desfazer) |

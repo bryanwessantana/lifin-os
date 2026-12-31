@@ -432,6 +432,28 @@ export const scheduleBlocks = pgTable(
   ],
 );
 
+/** Eventos, marcos e prazos com data real (não recorrentes). */
+export const datedMilestones = pgTable(
+  'dated_milestones',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    title: varchar('title', { length: 120 }).notNull(),
+    category: varchar('category', { length: 40 }).notNull(),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('dated_milestones_user_start_idx').on(t.userId, t.startDate),
+    check('dated_milestones_date_range', sql`${t.endDate} >= ${t.startDate}`),
+  ],
+);
+
 export const trainingItems = pgTable(
   'training_items',
   {

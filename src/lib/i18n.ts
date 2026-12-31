@@ -327,6 +327,10 @@ export function getRouteTitleLocalized(pathname: string, language: AppLanguage |
       title: lang === 'en' ? 'Schedule Grid' : 'Grade Horária',
       section: t(lang, 'nav.routine'),
     },
+    '/routine/milestones': {
+      title: lang === 'en' ? 'Milestones & Deadlines' : 'Marcos & Prazos',
+      section: t(lang, 'nav.routine'),
+    },
     '/routine/plans': {
       title: lang === 'en' ? 'Training & Study' : 'Treinos & Estudos',
       section: t(lang, 'nav.routine'),

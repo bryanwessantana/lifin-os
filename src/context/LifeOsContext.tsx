@@ -171,6 +171,7 @@ import type {
   PlanType,
   RoutineCategoryId,
   RoutineWeekData,
+  DatedMilestone,
   ScheduleBlock,
   TaskPriority,
   TimeSlot,
@@ -331,6 +332,8 @@ interface LifeOsContextValue {
   deleteHabit: (habitId: string) => void;
   saveScheduleBlock: (block: ScheduleBlock) => void;
   deleteScheduleBlock: (blockId: string) => void;
+  saveDatedMilestone: (milestone: DatedMilestone) => void;
+  deleteDatedMilestone: (milestoneId: string) => void;
   updateRoutineCategory: (
     id: RoutineCategoryId,
     updates: { label: string; color: string },
@@ -2251,6 +2254,58 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const saveDatedMilestone = (milestone: DatedMilestone) => {
+    const prevSnapshot = routineData;
+    const exists = (routineData.datedMilestones ?? []).some((m) => m.id === milestone.id);
+    const item: DatedMilestone =
+      !exists && isCloudSession && !isUuidString(milestone.id)
+        ? { ...milestone, id: makeCloudUuid() }
+        : milestone;
+    const label = `${exists ? 'Atualizar' : 'Criar'} marco "${item.title}"`;
+
+    mutateRoutine(label, (prev) => {
+      const list = prev.datedMilestones ?? [];
+      return {
+        ...prev,
+        datedMilestones: exists
+          ? list.map((m) => (m.id === item.id ? item : m))
+          : [...list, item],
+      };
+    });
+
+    if (isCloudSession) {
+      persistCloud(
+        label,
+        () =>
+          syncApiRequest('/api/data/dated-milestones', exists ? 'PATCH' : 'POST', {
+            ...item,
+            notes: item.notes ?? null,
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+  };
+
+  const deleteDatedMilestone = (milestoneId: string) => {
+    const prevSnapshot = routineData;
+    mutateRoutine('Excluir marco', (prev) => ({
+      ...prev,
+      datedMilestones: (prev.datedMilestones ?? []).filter((m) => m.id !== milestoneId),
+    }));
+
+    if (isCloudSession && isUuidString(milestoneId)) {
+      persistCloud(
+        'Excluir marco',
+        () =>
+          syncApiRequest(
+            `/api/data/dated-milestones?id=${encodeURIComponent(milestoneId)}`,
+            'DELETE',
+          ),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+  };
+
   const updateRoutineCategory = (
     id: RoutineCategoryId,
     updates: { label: string; color: string },
@@ -3016,7 +3071,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     pushUndo('Restaurar rotina');
     const weekStart = getCurrentWeekStartDate(accountProfile.timezone);
     setWeekStartDate(weekStart);
-    const empty = createEmptyRoutineWeekData();
+    // Marcos datados não fazem parte da semana, então sobrevivem à restauração dela
+    const empty = {
+      ...createEmptyRoutineWeekData(),
+      datedMilestones: routineData.datedMilestones ?? [],
+    };
     setRoutineData(empty);
     reportWrite(saveRoutineData(empty, activeNamespace));
   };
@@ -3801,6 +3860,8 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         deleteHabit,
         saveScheduleBlock,
         deleteScheduleBlock,
+        saveDatedMilestone,
+        deleteDatedMilestone,
         updateRoutineCategory,
         addRoutineCategory,
         deleteRoutineCategory,

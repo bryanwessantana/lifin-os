@@ -160,7 +160,8 @@ export function inspectLocalDataForMigration(
         financeData.goals.length +
         routineData.dailyTasks.length +
         routineData.weeklyTasks.length +
-        routineData.blocks.length;
+        routineData.blocks.length +
+        (routineData.datedMilestones?.length ?? 0);
 
       if (totalItems === 0) continue;
 

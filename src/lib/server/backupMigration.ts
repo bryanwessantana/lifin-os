@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deriveInitials, isSafeAvatarSrc } from '@/lib/avatar';
 import { getCurrentWeekStartDate, isValidIsoDate } from '@/lib/dateUtils';
+import { validateDatedMilestoneCreate } from '@/lib/server/dataValidation';
 import {
   MAX_BACKUP_JSON_BYTES,
   parseJsonBackup,
@@ -29,6 +30,7 @@ export interface MigrationCounts {
   daily_habits: number;
   habit_logs: number;
   schedule_blocks: number;
+  dated_milestones: number;
   training_items: number;
   study_items: number;
   performance_goals: number;
@@ -124,6 +126,16 @@ export interface PlannedBackupMigration {
     day: DayOfWeek;
     startTime: string;
     durationSlots: number;
+    title: string;
+    category: string;
+    notes: string | null;
+    dedupeKey: string;
+  }>;
+  datedMilestones: Array<{
+    id: string;
+    userId: string;
+    startDate: string;
+    endDate: string;
     title: string;
     category: string;
     notes: string | null;
@@ -309,6 +321,10 @@ export function buildHabitDedupeKey(title: string): string {
 
 export function buildScheduleBlockDedupeKey(day: string, startTime: string, title: string): string {
   return `${day}|${startTime}|${title.trim().toLowerCase()}`;
+}
+
+export function buildDatedMilestoneDedupeKey(startDate: string, title: string): string {
+  return `${startDate}|${title.trim().toLowerCase()}`;
 }
 
 export function buildPlanItemDedupeKey(planTitle: string, name: string): string {
@@ -690,6 +706,33 @@ export function planBackupMigration(
     });
   }
 
+  const datedMilestonesRows: PlannedBackupMigration['datedMilestones'] = [];
+  const backupMilestones = backup.data.routineData.datedMilestones;
+  for (const item of Array.isArray(backupMilestones) ? backupMilestones : []) {
+    const parsed = validateDatedMilestoneCreate({
+      title: typeof item?.title === 'string' ? item.title.trim().slice(0, 120) : '',
+      startDate: item?.startDate,
+      endDate: item?.endDate,
+      category: item?.category || undefined,
+      notes: item?.notes,
+    });
+    if (!parsed.ok) {
+      warnings.push(`Marco datado ignorado: ${parsed.error}`);
+      continue;
+    }
+    const { startDate, endDate, title, category, notes } = parsed.data;
+    datedMilestonesRows.push({
+      id: makeId(),
+      userId,
+      startDate,
+      endDate,
+      title,
+      category,
+      notes,
+      dedupeKey: buildDatedMilestoneDedupeKey(startDate, title),
+    });
+  }
+
   /* 6. Training Items & Study Items */
   const trainingItemsRows: PlannedBackupMigration['trainingItems'] = [];
   const studyItemsRows: PlannedBackupMigration['studyItems'] = [];
@@ -833,6 +876,7 @@ export function planBackupMigration(
     dailyHabits: dailyHabitsRows,
     habitLogs: habitLogsRows,
     scheduleBlocks: scheduleBlocksRows,
+    datedMilestones: datedMilestonesRows,
     trainingItems: trainingItemsRows,
     studyItems: studyItemsRows,
     performanceGoals: performanceGoalsRows,

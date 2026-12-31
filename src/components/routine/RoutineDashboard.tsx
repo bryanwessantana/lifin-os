@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarClock, Dumbbell, ListChecks } from 'lucide-react';
+import { CalendarClock, Dumbbell, Flag, ListChecks } from 'lucide-react';
 import Link from 'next/link';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { RoutinePageSkeleton } from '@/components/ui/PageSkeletons';
@@ -9,12 +9,13 @@ import { calculateWeeklyRoutineMetrics } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
 import { getWorkspaceCopy } from '@/lib/workspaceLabels';
 import { DailyHabitsSection } from './DailyHabitsSection';
+import { DatedMilestonesSection } from './DatedMilestonesSection';
 import { PlansAndGoalsSection } from './PlansAndGoalsSection';
 import { RoutineSummaryHeader, RoutineWeekControls } from './RoutineSummaryHeader';
 import { WeeklyScheduleGrid } from './WeeklyScheduleGrid';
 import { WeeklyTasksSection } from './WeeklyTasksSection';
 
-export type RoutineView = 'focus' | 'schedule' | 'plans';
+export type RoutineView = 'focus' | 'schedule' | 'milestones' | 'plans';
 
 const ROUTINE_TABS: Array<{
   id: RoutineView;
@@ -24,6 +25,7 @@ const ROUTINE_TABS: Array<{
 }> = [
   { id: 'focus', href: '/routine', label: 'Foco Semanal', icon: ListChecks },
   { id: 'schedule', href: '/routine/schedule', label: 'Grade Horária', icon: CalendarClock },
+  { id: 'milestones', href: '/routine/milestones', label: 'Marcos & Prazos', icon: Flag },
   { id: 'plans', href: '/routine/plans', label: 'Treinos & Estudos', icon: Dumbbell },
 ];
 
@@ -47,6 +49,8 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
     deleteHabit,
     saveScheduleBlock,
     deleteScheduleBlock,
+    saveDatedMilestone,
+    deleteDatedMilestone,
     updateRoutineCategory,
     togglePlanItem,
     updatePerformanceGoal,
@@ -75,7 +79,7 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
         <div className="flex min-w-0 items-center gap-2">
           <nav
             aria-label={accountProfile.language === 'en' ? 'Routine sections' : 'Seções da Rotina'}
-            className="grid w-full grid-cols-3 gap-1 sm:flex sm:w-auto sm:items-center"
+            className="grid w-full grid-cols-4 gap-1 sm:flex sm:w-auto sm:items-center"
           >
             {ROUTINE_TABS.map((tab) => {
               const active = view === tab.id;
@@ -90,9 +94,13 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
                     ? isEn
                       ? 'Grid'
                       : 'Grade'
-                    : isEn
-                      ? 'Plans'
-                      : 'Treinos';
+                    : tab.id === 'milestones'
+                      ? isEn
+                        ? 'Dates'
+                        : 'Marcos'
+                      : isEn
+                        ? 'Plans'
+                        : 'Treinos';
               return (
                 <Link
                   key={tab.id}
@@ -105,7 +113,8 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+                  {/* No celular, quatro abas só cabem sem corte usando apenas o texto */}
+                  <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
                   <span className="truncate sm:hidden">{shortLabel}</span>
                   <span className="hidden truncate sm:inline">{wsCopy.routineTabs[tab.id]}</span>
                 </Link>
@@ -114,13 +123,16 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
           </nav>
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2 lg:border-t-0 lg:pt-0">
-          <RoutineWeekControls
-            weekStartDate={weekStartDate}
-            onChangeWeekStartDate={setWeekStartDate}
-            onResetRoutine={resetRoutine}
-          />
-        </div>
+        {/* Marcos têm data própria: a semana selecionada não se aplica a eles */}
+        {view !== 'milestones' && (
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2 lg:border-t-0 lg:pt-0">
+            <RoutineWeekControls
+              weekStartDate={weekStartDate}
+              onChangeWeekStartDate={setWeekStartDate}
+              onResetRoutine={resetRoutine}
+            />
+          </div>
+        )}
       </div>
 
       <RoutineSummaryHeader
@@ -161,6 +173,15 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
           onSaveBlock={saveScheduleBlock}
           onDeleteBlock={deleteScheduleBlock}
           onUpdateCategory={updateRoutineCategory}
+        />
+      )}
+
+      {view === 'milestones' && (
+        <DatedMilestonesSection
+          milestones={routineData.datedMilestones ?? []}
+          categories={routineData.categories}
+          onSave={saveDatedMilestone}
+          onDelete={deleteDatedMilestone}
         />
       )}
 

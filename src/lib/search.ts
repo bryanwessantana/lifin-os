@@ -47,6 +47,7 @@ export const ROUTE_ENTRIES: SearchEntry[] = [
   { id: 'route-goals', kind: 'route', title: 'Reservas & Metas', href: '/goals', keywords: 'reservas investimentos metas aportes cofrinho goals' },
   { id: 'route-routine', kind: 'route', title: 'Rotina · Foco Semanal', href: '/routine', keywords: 'hábitos tarefas foco rotina' },
   { id: 'route-routine-schedule', kind: 'route', title: 'Rotina · Grade Horária', href: '/routine/schedule', keywords: 'agenda grade horários blocos templates rotina' },
+  { id: 'route-routine-milestones', kind: 'route', title: 'Rotina · Marcos & Prazos', href: '/routine/milestones', keywords: 'eventos marcos prazos datas calendário deadline milestones rotina' },
   { id: 'route-routine-plans', kind: 'route', title: 'Rotina · Treinos & Estudos', href: '/routine/plans', keywords: 'treinos academia estudos metas performance rotina' },
   { id: 'route-performance', kind: 'route', title: 'Performance', href: '/performance', keywords: 'metas aderência consistência goals' },
   { id: 'route-assistant', kind: 'route', title: 'Assistente IA', href: '/assistant', keywords: 'ia ai copiloto chat automacao assistente' },

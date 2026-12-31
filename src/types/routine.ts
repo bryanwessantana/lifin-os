@@ -90,6 +90,19 @@ export interface ScheduleBlock {
   notes?: string;
 }
 
+/**
+ * Evento, marco ou prazo com data real. Diferente de `ScheduleBlock`,
+ * não se repete e não aparece na grade semanal.
+ */
+export interface DatedMilestone {
+  id: string;
+  title: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD (igual a startDate quando dura um dia)
+  category: RoutineCategoryId;
+  notes?: string;
+}
+
 export type TaskPriority = 'ALTA' | 'MEDIA' | 'BAIXA';
 
 export interface WeeklyTask {
@@ -194,6 +207,8 @@ export interface RoutineWeekData {
   scheduleEndTime?: TimeSlot;
   categories: Record<string, RoutineCategoryConfig>;
   blocks: ScheduleBlock[];
+  /** Ausente em dados locais e backups anteriores aos marcos datados. */
+  datedMilestones?: DatedMilestone[];
   weeklyTasks: WeeklyTask[];
   dailyTasks: DailyHabit[];
   trainingAndStudyPlans: TrainingStudyPlan[];
