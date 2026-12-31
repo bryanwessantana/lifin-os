@@ -64,6 +64,7 @@ import {
   buildPostActionMetadata,
   CHAT_ACTION_LABELS,
   deduplicateConversationTitle,
+  defaultActionTitle,
   MAX_CHAT_IMAGE_BYTES,
   type AssistantChatAction,
   type ChatHistoryTurn,
@@ -80,16 +81,31 @@ import {
 import { calculateGoalProgress } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
 import { getTodayInTimezone } from '@/lib/dateUtils';
+import {
+  encodeForecastNote,
+  getPlanningLabel,
+  isForecastFlag,
+} from '@/lib/forecast';
 import { formatBRL, formatDateBR, formatPercent } from '@/lib/format';
 import { createLocalId } from '@/lib/ids';
 import { calculateFinanceRouteMetrics } from '@/lib/metrics';
-import { getMonthLabel, getMonthRecord } from '@/lib/months';
+import { formatMonthPeriod, type MonthPeriod } from '@/lib/monthPeriods';
+import { getMonthLabel, getMonthRecord, shiftMonthKey } from '@/lib/months';
 import type { SafeAiConfigDto } from '@/lib/server/aiConfig';
+import {
+  describeProposalSummary,
+  expandOccurrences,
+  MAX_REPEAT_MONTHS,
+  normalizeRepeatUntil,
+  shouldShowSummary,
+  summarizeProposals,
+} from '@/lib/transactionProposals';
 import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
 import { useAudioRecorder } from '@/lib/useAudioRecorder';
 import type {
   ExpenseCategory,
   IncomeCategory,
+  MonthKey,
   PaymentMethod,
   TransactionStatus,
 } from '@/types/finance';
@@ -208,6 +224,8 @@ interface ChatMessage {
   hasImageAttachment?: boolean;
   insights?: string[];
   actions?: ProposedChatAction[];
+  /** Período citado pelo usuário: limita o total da prévia. */
+  period?: MonthPeriod;
   actionState?: 'pending' | 'applied' | 'dismissed';
   appliedOutcome?: AppliedOutcome;
   providerBadge?: string;
@@ -370,6 +388,7 @@ function isEditableAction(action: AssistantChatAction): boolean {
 function deriveEditedActionTitle(action: AssistantChatAction, fallbackTitle: string): string {
   switch (action.type) {
     case 'create_transaction':
+      if (action.repeatUntil) return defaultActionTitle(action);
       return `${action.description.trim() || 'Lançamento'} · ${formatBRL(action.amount)}`;
     case 'update_transaction':
       return action.description?.trim()
@@ -393,21 +412,45 @@ function deriveEditedActionTitle(action: AssistantChatAction, fallbackTitle: str
 
 function describeActionDetails(action: AssistantChatAction): Array<{ label: string; value: string }> {
   switch (action.type) {
-    case 'create_transaction':
+    case 'create_transaction': {
+      const count = expandOccurrences(action, action.date).length;
       return [
         { label: 'Tipo', value: action.kind === 'INCOME' ? 'Entrada' : 'Saída' },
-        { label: 'Valor', value: formatBRL(action.amount) },
+        { label: action.repeatUntil ? 'Valor mensal' : 'Valor', value: formatBRL(action.amount) },
         { label: 'Categoria', value: action.category },
         { label: 'Pagamento', value: action.paymentMethod },
-        { label: 'Data', value: formatDateBR(action.date) },
+        ...(action.repeatUntil
+          ? [
+              {
+                label: 'Meses',
+                value: formatMonthPeriod({
+                  start: action.date.slice(0, 7) as MonthKey,
+                  end: action.repeatUntil,
+                }),
+              },
+              { label: 'Total', value: `${count}x = ${formatBRL(action.amount * count)}` },
+              { label: 'Dia', value: action.date.slice(8) },
+            ]
+          : [{ label: 'Data', value: formatDateBR(action.date) }]),
         { label: 'Status', value: action.status === 'PAGO' ? 'Pago' : 'Pendente' },
+        ...(action.isFixed ? [{ label: 'Recorrência', value: 'Conta Fixa' }] : []),
+        ...(action.forecast
+          ? [{ label: 'Previsão', value: getPlanningLabel(action.forecast) }]
+          : []),
       ];
+    }
     case 'update_transaction': {
       const rows: Array<{ label: string; value: string }> = [
         { label: 'Tipo', value: action.kind === 'INCOME' ? 'Entrada' : 'Saída' },
       ];
       if (action.description) rows.push({ label: 'Descrição', value: action.description });
       if (action.amount !== undefined) rows.push({ label: 'Novo valor', value: formatBRL(action.amount) });
+      if (action.forecast !== undefined) {
+        rows.push({
+          label: 'Previsão',
+          value: action.forecast ? getPlanningLabel(action.forecast) : 'Confirmado',
+        });
+      }
       if (action.status) rows.push({ label: 'Status', value: action.status === 'PAGO' ? 'Pago' : 'Pendente' });
       if (action.date) rows.push({ label: 'Data', value: formatDateBR(action.date) });
       if (action.category) rows.push({ label: 'Categoria', value: action.category });
@@ -1016,6 +1059,7 @@ export function AssistantChatWorkspace() {
             performancePrefs,
             selectedMonthKey,
             todayIso,
+            userMessage: text,
           })
         : undefined;
 
@@ -1039,6 +1083,7 @@ export function AssistantChatWorkspace() {
         reply?: string;
         actions?: ProposedChatAction[];
         insights?: string[];
+        period?: MonthPeriod;
         provider?: string;
         providerLabel?: string;
         model?: string;
@@ -1075,6 +1120,7 @@ export function AssistantChatWorkspace() {
         createdAt: new Date().toISOString(),
         insights: Array.isArray(payload.insights) ? payload.insights : [],
         actions: proposedActions,
+        ...(payload.period ? { period: payload.period } : {}),
         actionState: proposedActions.length > 0 ? 'pending' : undefined,
         providerBadge: `${providerLabel} · ${modelName}`,
         warning: payload.warning,
@@ -1192,27 +1238,38 @@ export function AssistantChatWorkspace() {
     let previousConsistencyTarget: number | undefined;
     const deletedTransactions: NewTransactionPayload[] = [];
     const appliedActions: AssistantChatAction[] = [];
+    const todayIso = getTodayInTimezone(accountProfile.timezone);
 
     for (const item of toApply) {
       const act = item.action;
       switch (act.type) {
         case 'create_transaction': {
-          addTransaction({
-            kind: act.kind,
-            description: act.description,
-            category: act.category,
-            amount: act.amount,
-            paymentMethod: act.paymentMethod,
-            date: act.date,
-            status: act.status,
-            isPlanned: act.isPlanned,
-            isFixed: act.isFixed,
-            goalId: act.goalId,
-          });
-          if (act.date.slice(0, 7) === selectedMonthKey) {
-            surplusDelta += act.kind === 'INCOME' ? act.amount : -act.amount;
+          const occurrences = expandOccurrences(act, todayIso);
+          for (const { date, status } of occurrences) {
+            addTransaction({
+              kind: act.kind,
+              description: act.description,
+              category: act.category,
+              amount: act.amount,
+              paymentMethod: act.paymentMethod,
+              date,
+              status,
+              isPlanned: act.isPlanned,
+              isFixed: act.isFixed,
+              goalId: act.goalId,
+              notes: encodeForecastNote(act.forecast),
+            });
+            if (date.slice(0, 7) === selectedMonthKey) {
+              surplusDelta += act.kind === 'INCOME' ? act.amount : -act.amount;
+            }
           }
-          appliedCount += 1;
+          if (occurrences.length > 1) {
+            summaryLines.push(
+              `${act.description}: ${occurrences.length} lançamentos mensais de ${formatBRL(act.amount)}`,
+            );
+          }
+          // Cada lançamento é um passo do Desfazer
+          appliedCount += occurrences.length;
           appliedActions.push(act);
           break;
         }
@@ -1235,7 +1292,8 @@ export function AssistantChatWorkspace() {
             act.description !== undefined ||
             act.category !== undefined ||
             act.isPlanned !== undefined ||
-            act.isFixed !== undefined
+            act.isFixed !== undefined ||
+            act.forecast !== undefined
           ) {
             const nextAmount = act.amount ?? existing.amount;
             surplusDelta +=
@@ -1250,6 +1308,9 @@ export function AssistantChatWorkspace() {
               category: act.category ?? existing.category,
               ...(act.kind === 'EXPENSE' && act.isFixed !== undefined
                 ? { isFixed: act.isFixed }
+                : {}),
+              ...(act.forecast !== undefined
+                ? { notes: encodeForecastNote(act.forecast, existing.notes) ?? '' }
                 : {}),
             });
           }
@@ -2228,6 +2289,13 @@ export function AssistantChatWorkspace() {
                 const selectedSet =
                   selectedActionIds[msg.id] ??
                   new Set((msg.actions ?? []).map((a) => a.id));
+                const summary = summarizeProposals(
+                  (msg.actions ?? []).filter((a) => selectedSet.has(a.id)).map((a) => a.action),
+                  msg.period ?? null,
+                  getTodayInTimezone(accountProfile.timezone),
+                );
+                const proposalSummary =
+                  msg.actionState === 'pending' && shouldShowSummary(summary) ? summary : null;
                 const showContextualReplies =
                   !isUser &&
                   isLatestMessage &&
@@ -2455,10 +2523,94 @@ export function AssistantChatWorkspace() {
                                                         setEditingAction({
                                                           msgId: msg.id,
                                                           actionId: item.id,
-                                                          draft: { ...draft, date: iso },
+                                                          draft: {
+                                                            ...draft,
+                                                            date: iso,
+                                                            repeatUntil: normalizeRepeatUntil(
+                                                              iso,
+                                                              draft.repeatUntil,
+                                                            ),
+                                                          },
                                                         })
                                                       }
                                                     />
+                                                  </div>
+
+                                                  <div>
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      {isEn ? 'Repeat monthly until' : 'Repetir todo mês até'}
+                                                    </label>
+                                                    <Select
+                                                      selectSize="sm"
+                                                      aria-label={isEn ? 'Repeat monthly until' : 'Repetir todo mês até'}
+                                                      value={draft.repeatUntil ?? ''}
+                                                      onChange={(e) => {
+                                                        const repeatUntil = (e.target.value ||
+                                                          undefined) as MonthKey | undefined;
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: {
+                                                            ...draft,
+                                                            repeatUntil,
+                                                            isFixed: draft.isFixed && !repeatUntil,
+                                                          },
+                                                        });
+                                                      }}
+                                                    >
+                                                      <option value="">
+                                                        {isEn ? 'Does not repeat' : 'Não repetir'}
+                                                      </option>
+                                                      {Array.from(
+                                                        { length: MAX_REPEAT_MONTHS - 1 },
+                                                        (_, i) =>
+                                                          shiftMonthKey(
+                                                            draft.date.slice(0, 7) as MonthKey,
+                                                            i + 1,
+                                                          ),
+                                                      ).map((key) => (
+                                                        <option key={key} value={key}>
+                                                          {getMonthLabel(key, accountProfile.language)}
+                                                        </option>
+                                                      ))}
+                                                    </Select>
+                                                  </div>
+
+                                                  <div>
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      {isEn ? 'Forecast' : 'Previsão'}
+                                                    </label>
+                                                    <Select
+                                                      selectSize="sm"
+                                                      aria-label={isEn ? 'Forecast' : 'Previsão'}
+                                                      value={draft.forecast ?? ''}
+                                                      onChange={(e) => {
+                                                        const flag = e.target.value;
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: {
+                                                            ...draft,
+                                                            forecast: isForecastFlag(flag)
+                                                              ? flag
+                                                              : undefined,
+                                                            ...(isForecastFlag(flag)
+                                                              ? { status: 'PENDENTE' as const }
+                                                              : {}),
+                                                          },
+                                                        });
+                                                      }}
+                                                    >
+                                                      <option value="">
+                                                        {isEn ? 'Confirmed' : 'Confirmado'}
+                                                      </option>
+                                                      <option value="ESTIMATIVA">
+                                                        {getPlanningLabel('ESTIMATIVA', isEn)}
+                                                      </option>
+                                                      <option value="STANDBY">
+                                                        {getPlanningLabel('STANDBY', isEn)}
+                                                      </option>
+                                                    </Select>
                                                   </div>
 
                                                   <div>
@@ -2572,6 +2724,9 @@ export function AssistantChatWorkspace() {
                                                             ...draft,
                                                             status: e.target
                                                               .value as TransactionStatus,
+                                                            ...(e.target.value === 'PAGO'
+                                                              ? { forecast: undefined }
+                                                              : {}),
                                                           },
                                                         })
                                                       }
@@ -3300,6 +3455,23 @@ export function AssistantChatWorkspace() {
                                   );
                                 })}
                               </div>
+
+                              {/* Total dos lançamentos selecionados, limitado ao período citado */}
+                              {proposalSummary && (
+                                <div className="space-y-0.5 rounded-xl bg-[var(--bg-elevated)]/60 px-3 py-2 text-xs tabular-nums text-[var(--text-secondary)]">
+                                  {describeProposalSummary(proposalSummary, isEn).map((line, i) => (
+                                    <p
+                                      key={line}
+                                      className={cn(
+                                        'break-words',
+                                        i === 0 && 'font-semibold text-[var(--text-primary)]',
+                                      )}
+                                    >
+                                      {line}
+                                    </p>
+                                  ))}
+                                </div>
+                              )}
 
                               {/* Ações rápidas de confirmação em 1 clique */}
                               {msg.actionState === 'pending' && (

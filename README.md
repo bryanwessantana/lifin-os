@@ -25,7 +25,7 @@ O LiFin OS unifica **Multi-Workspace (CPF ⇄ CNPJ)**, controle financeiro mensa
 - **Visão Geral (`/home`)**: painel configurável com KPIs do mês, evolução anual, saúde do orçamento, meios de pagamento, alocação por categoria, onboarding guiado e *Command Palette* (`⌘K`).
 - **Finanças & Metas (`/finances` e `/goals`)**: entradas, saídas, contas fixas, formas de pagamento e categorias customizadas, planejamento de meses futuros, reservas com cálculo composto de **CDB / % do CDI + IR regressivo**, importação de planilhas `.xlsx` em Web Worker e importação de extratos bancários **`.ofx` / `.csv`** (`/settings/banks`).
 - **Rotina & Performance (`/routine`, `/routine/schedule`, `/routine/plans`, `/performance`)**: tarefas semanais com histórico por semana, hábitos diários, grade horária semanal com *drag & drop* e redimensionamento, treinos/estudos, metas de performance, **Roadmap Visual** interativo e evolução trimestral (`Q1–Q4`).
-- **Assistente IA Multimodal (`/assistant`)**: chat em tela cheia com contexto real da conta no Neon, organização em pastas/conversas fixadas, ditado por microfone (Whisper), leitura de comprovantes (em provedores com visão) e propostas estruturadas com **prévia → confirmação → Desfazer**.
+- **Assistente IA Multimodal (`/assistant`)**: chat em tela cheia com contexto real da conta no Neon, organização em pastas/conversas fixadas, lançamentos mensais por período ("Jan–Abr/2027"), ditado por microfone (Whisper), leitura de comprovantes (em provedores com visão) e propostas estruturadas com **prévia → confirmação → Desfazer**.
 - **PWA (iOS e Android)**: `manifest.webmanifest`, ícones `192×192`, `512×512` (incluindo `maskable`) e `apple-icon.png` (180×180), suporte a `viewport-fit=cover` e *safe areas*.
 
 ---

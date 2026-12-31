@@ -16,11 +16,37 @@ import {
   mentionsRecurrence,
   toDateRange,
 } from '@/lib/explicitDates';
+import { getActiveForecast, isForecastFlag, type ForecastFlag } from '@/lib/forecast';
 import { formatBRL, formatDateBR, formatPercent } from '@/lib/format';
 import { createLocalId } from '@/lib/ids';
 import { calculateFinanceRouteMetrics } from '@/lib/metrics';
+import {
+  buildPeriodSummary,
+  extractMonthPeriod,
+  formatMonthPeriod,
+  type MonthPeriod,
+  type PeriodSummary,
+} from '@/lib/monthPeriods';
 import { getMonthRecord } from '@/lib/months';
 import { parseQuickAddInput } from '@/lib/quickAddParser';
+import {
+  collectAmounts,
+  describeProposalSummary,
+  describeUnconverted,
+  dropWrongTotals,
+  expandOccurrences,
+  findForeignAmounts,
+  knownProposalAmounts,
+  mentionsBrlAmount,
+  mentionsMonthly,
+  normalizeRepeatUntil,
+  parseMoney,
+  shouldShowSummary,
+  splitConsolidated,
+  stripMonthlyMark,
+  summarizeProposals,
+  type UnconvertedItem,
+} from '@/lib/transactionProposals';
 import type {
   ExpenseCategory,
   FinanceYearData,
@@ -67,6 +93,10 @@ export type AssistantChatAction =
       isPlanned: boolean;
       isFixed: boolean;
       goalId?: string;
+      /** Último mês (incluso) da repetição: gera um lançamento por mês a partir de `date`. */
+      repeatUntil?: MonthKey;
+      /** Valor ou data ainda não confirmados. */
+      forecast?: ForecastFlag;
     }
   | {
       type: 'update_transaction';
@@ -79,6 +109,8 @@ export type AssistantChatAction =
       status?: TransactionStatus;
       isPlanned?: boolean;
       isFixed?: boolean;
+      /** `null` remove o marcador. */
+      forecast?: ForecastFlag | null;
     }
   | {
       type: 'delete_transaction';
@@ -174,6 +206,10 @@ export interface ParsedAssistantChatResponse {
   actions: ProposedChatAction[];
   insights: string[];
   rejectedActions: number;
+  /** Período citado pelo usuário; limita os totais exibidos na prévia. */
+  period?: MonthPeriod;
+  /** Itens citados que não viraram lançamento (já descritos em `reply`). */
+  unconverted?: UnconvertedItem[];
 }
 
 export const CHAT_ACTION_LABELS: Record<AssistantChatActionType, string> = {
@@ -215,7 +251,10 @@ export interface ChatContextSnapshot {
       paymentMethod: PaymentMethod;
       status: TransactionStatus;
       isFixed: boolean;
+      forecast?: ForecastFlag;
     }>;
+    /** Totais do período citado na mensagem, quando houver. */
+    periodSummary?: PeriodSummary;
   };
   goals: Array<{
     id: string;
@@ -300,8 +339,11 @@ export function buildCompactChatContext(params: {
   performancePrefs: PerformancePreferences;
   selectedMonthKey: MonthKey;
   todayIso: string;
+  /** Mensagem atual, usada para calcular os totais do período citado. */
+  userMessage?: string;
 }): ChatContextSnapshot {
   const { finance, routine, performancePrefs, selectedMonthKey, todayIso } = params;
+  const period = extractMonthPeriod(params.userMessage ?? '', todayIso);
   const record = getMonthRecord(finance, selectedMonthKey);
   const fin = calculateFinanceRouteMetrics(record);
   const todayDow = dayOfWeekFromIso(todayIso);
@@ -321,6 +363,7 @@ export function buildCompactChatContext(params: {
       paymentMethod: inc.paymentMethod,
       status: inc.status,
       isFixed: false,
+      forecast: getActiveForecast(inc) ?? undefined,
     })),
     ...record.expenses.map((exp) => ({
       id: exp.id,
@@ -332,6 +375,7 @@ export function buildCompactChatContext(params: {
       paymentMethod: exp.paymentMethod,
       status: exp.status,
       isFixed: exp.isFixed,
+      forecast: getActiveForecast(exp) ?? undefined,
     })),
   ]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -432,6 +476,7 @@ export function buildCompactChatContext(params: {
       paidPercent: fin.paidPercent,
       monthlySavingsTarget: performancePrefs.monthlySavingsTarget,
       recentTransactions: unified,
+      ...(period ? { periodSummary: buildPeriodSummary(finance, period) } : {}),
     },
     goals,
     routine: {
@@ -504,9 +549,18 @@ function sanitizeChatAction(
         ? pickOne(r.category, INCOME_CATEGORIES, 'Outros')
         : pickOne(r.category, EXPENSE_CATEGORIES, 'Outros');
     const paymentMethod = pickOne(r.paymentMethod, PAYMENT_METHODS, 'Pix');
-    const status: TransactionStatus = r.status === 'PENDENTE' ? 'PENDENTE' : 'PAGO';
     const date =
       typeof r.date === 'string' && isValidIsoDate(r.date) ? r.date : fallbackDate;
+    const forecast = isForecastFlag(r.forecast) ? r.forecast : undefined;
+    // Previsão nunca nasce paga; sem status informado, data futura fica pendente
+    const status: TransactionStatus =
+      forecast || r.status === 'PENDENTE' || (r.status !== 'PAGO' && date > fallbackDate)
+        ? 'PENDENTE'
+        : 'PAGO';
+    const rawRepeat = typeof r.repeatUntil === 'string' ? r.repeatUntil.slice(0, 7) : '';
+    const repeatUntil = MONTH_KEY_RE.test(rawRepeat)
+      ? normalizeRepeatUntil(date, rawRepeat)
+      : undefined;
     const goalId =
       typeof r.goalId === 'string' && SAFE_ID_RE.test(r.goalId) ? r.goalId : undefined;
 
@@ -520,8 +574,11 @@ function sanitizeChatAction(
       paymentMethod,
       status,
       isPlanned: r.isPlanned !== false,
-      isFixed: kind === 'EXPENSE' && Boolean(r.isFixed),
+      // Conta Fixa projeta meses sem data final; com fim definido, valem só os meses pedidos
+      isFixed: kind === 'EXPENSE' && Boolean(r.isFixed) && !repeatUntil,
       ...(goalId ? { goalId } : {}),
+      ...(repeatUntil ? { repeatUntil } : {}),
+      ...(forecast ? { forecast } : {}),
     };
   }
 
@@ -557,6 +614,8 @@ function sanitizeChatAction(
     }
     if (typeof r.isPlanned === 'boolean') updates.isPlanned = r.isPlanned;
     if (typeof r.isFixed === 'boolean' && kind === 'EXPENSE') updates.isFixed = r.isFixed;
+    if (isForecastFlag(r.forecast)) updates.forecast = r.forecast;
+    else if (r.forecast === null || r.forecast === 'NENHUM') updates.forecast = null;
 
     const hasChange =
       updates.description !== undefined ||
@@ -565,7 +624,8 @@ function sanitizeChatAction(
       updates.status !== undefined ||
       updates.category !== undefined ||
       updates.isPlanned !== undefined ||
-      updates.isFixed !== undefined;
+      updates.isFixed !== undefined ||
+      updates.forecast !== undefined;
 
     return hasChange ? updates : null;
   }
@@ -807,9 +867,17 @@ function formatDateRangeBR(start: string, end: string): string {
   return start === end ? formatDateBR(start) : `${formatDateBR(start)} a ${formatDateBR(end)}`;
 }
 
-function defaultActionTitle(action: AssistantChatAction): string {
+export function defaultActionTitle(action: AssistantChatAction): string {
   switch (action.type) {
     case 'create_transaction':
+      if (action.repeatUntil) {
+        const count = expandOccurrences(action, action.date).length;
+        const months = formatMonthPeriod({
+          start: action.date.slice(0, 7) as MonthKey,
+          end: action.repeatUntil,
+        });
+        return `${action.kind === 'INCOME' ? 'Entrada' : 'Gasto'} mensal: ${action.description} (${count}x ${formatBRL(action.amount)} · ${months})`;
+      }
       return `${action.kind === 'INCOME' ? 'Entrada' : 'Gasto'}: ${action.description} (${formatBRL(action.amount)})`;
     case 'update_transaction':
       return `Atualizar lançamento ${action.description ?? action.transactionId}`;
@@ -875,6 +943,8 @@ export function parseAssistantChatResponse(
     todayIso?: string;
     /** Mensagem atual do usuário, usada para reconhecer datas específicas. */
     userMessage?: string;
+    /** Contexto enviado ao modelo: totais que já existem nele não são tratados como erro. */
+    context?: ChatContextSnapshot;
     makeId?: (prefix: string) => string;
   },
 ): ParsedAssistantChatResponse {
@@ -910,7 +980,36 @@ export function parseAssistantChatResponse(
   const actions: ProposedChatAction[] = [];
   let rejectedActions = 0;
 
-  for (const item of rawActions.slice(0, 15)) {
+  const userMessage = opts?.userMessage ?? '';
+  const cited = extractMonthPeriod(userMessage, todayIso);
+  const period: MonthPeriod | null = cited && { start: cited.start, end: cited.end };
+  const foreignAmounts = findForeignAmounts(userMessage);
+  const unconverted: UnconvertedItem[] = (Array.isArray(obj.unconverted) ? obj.unconverted : [])
+    .map((entry): UnconvertedItem => {
+      const u = (entry && typeof entry === 'object' ? entry : { item: entry }) as Record<
+        string,
+        unknown
+      >;
+      return {
+        item: cleanText(u.item, 120),
+        reason: cleanText(u.reason, 200) || 'sem valor exato em BRL',
+      };
+    })
+    .filter((u) => u.item)
+    .slice(0, 10);
+  const addUnconverted = (item: string, reason: string) => {
+    if (!unconverted.some((u) => u.item.toLowerCase() === item.toLowerCase())) {
+      unconverted.push({ item, reason });
+    }
+  };
+
+  if (rawActions.length > MAX_CHAT_ACTIONS) {
+    insights.push(
+      `Mostrei só as primeiras ${MAX_CHAT_ACTIONS} propostas. Peça o restante em outra mensagem.`,
+    );
+  }
+
+  for (const item of rawActions.slice(0, MAX_CHAT_ACTIONS)) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       rejectedActions += 1;
       continue;
@@ -918,10 +1017,38 @@ export function parseAssistantChatResponse(
     const rec = item as Record<string, unknown>;
     const candidateAction =
       rec.action && typeof rec.action === 'object' ? rec.action : rec;
+    const rawAction = candidateAction as Record<string, unknown>;
     let sanitized = sanitizeChatAction(candidateAction, selectedMonthKey, todayIso);
     if (!sanitized) {
       rejectedActions += 1;
+      const description = cleanText(rawAction.description, 120);
+      if (rawAction.type === 'create_transaction' && description) {
+        addUnconverted(description, 'sem valor exato em BRL');
+      }
       continue;
+    }
+
+    let splitByMonth = false;
+    if (sanitized.type === 'create_transaction') {
+      const { amount, description } = sanitized;
+      const foreign = foreignAmounts.find((f) => f.amount === amount);
+      if (foreign && !mentionsBrlAmount(userMessage, amount)) {
+        rejectedActions += 1;
+        addUnconverted(
+          `${description} (${foreign.code} ${foreign.amount})`,
+          'valor em moeda estrangeira; informe quanto dá em reais para eu lançar',
+        );
+        continue;
+      }
+      const sameItem = rawActions.filter((other) => {
+        const o = (other as Record<string, unknown> | null)?.action ?? other;
+        return cleanText((o as Record<string, unknown> | null)?.description, 120) === description;
+      });
+      if (sameItem.length === 1) {
+        const split = splitConsolidated(sanitized, userMessage, period);
+        splitByMonth = split !== sanitized;
+        sanitized = split;
+      }
     }
 
     let convertedToMilestone = false;
@@ -929,8 +1056,8 @@ export function parseAssistantChatResponse(
       const { title } = sanitized;
       sanitized = enforceDatedMilestone(
         sanitized,
-        candidateAction as Record<string, unknown>,
-        opts?.userMessage ?? '',
+        rawAction,
+        userMessage,
         todayIso,
       );
       if (!sanitized) {
@@ -967,16 +1094,80 @@ export function parseAssistantChatResponse(
     actions.push({
       id: makeId('act'),
       title:
-        (convertedToMilestone ? '' : cleanText(rec.title, 120)) || defaultActionTitle(sanitized),
+        (convertedToMilestone || isMonthlySeries(sanitized) ? '' : cleanText(rec.title, 120)) ||
+        defaultActionTitle(sanitized),
       rationale:
-        cleanText(rec.rationale, 240) ||
-        'Proposta gerada com base no seu contexto atual.',
+        (splitByMonth
+          ? 'Um lançamento por mês, com o valor mensal que você informou.'
+          : cleanText(rec.rationale, 240)) || 'Proposta gerada com base no seu contexto atual.',
       ...(impact ? { impact } : {}),
       action: sanitized,
     });
   }
 
-  return { reply, actions, insights, rejectedActions };
+  // Nada citado em moeda estrangeira some sem aviso
+  if (rawActions.length > 0 || unconverted.length > 0) {
+    for (const { code, amount } of foreignAmounts) {
+      const isListed = unconverted.some(({ item, reason }) =>
+        [...`${item} ${reason}`.matchAll(/\d+(?:[.,]\d+)*/g)].some((m) => parseMoney(m[0]) === amount),
+      );
+      if (!isListed) addUnconverted(`${code} ${amount}`, 'valor em moeda estrangeira, sem equivalente em BRL');
+    }
+  }
+
+  return {
+    reply: composeReply(reply, actions, unconverted, period, todayIso, userMessage, opts?.context),
+    actions,
+    insights,
+    rejectedActions,
+    ...(period ? { period } : {}),
+    ...(unconverted.length > 0 ? { unconverted } : {}),
+  };
+}
+
+const MAX_CHAT_ACTIONS = 30;
+const MONEY_QUESTION_RE =
+  /(gast|despes|sa[ií]da|entrad|receb|receita|total|saldo|sobra|previst|finan[cç]|spen[dt]|expense|income|balance)/i;
+
+function isMonthlySeries(action: AssistantChatAction): boolean {
+  return action.type === 'create_transaction' && action.repeatUntil !== undefined;
+}
+
+/**
+ * Acrescenta à resposta o total calculado pelo app (limitado ao período citado) e a lista do
+ * que não virou lançamento. Totais escritos pelo modelo que não conferem são removidos.
+ */
+function composeReply(
+  reply: string,
+  proposed: readonly ProposedChatAction[],
+  unconverted: readonly UnconvertedItem[],
+  period: MonthPeriod | null,
+  todayIso: string,
+  userMessage: string,
+  context?: ChatContextSnapshot,
+): string {
+  const actions = proposed.map((p) => p.action);
+  const summary = summarizeProposals(actions, period, todayIso);
+  let text = reply;
+  if (summary.count + summary.outside.length > 0) {
+    const known = knownProposalAmounts(actions, summary, todayIso);
+    if (context) collectAmounts([context.finance, context.goals], known);
+    text = dropWrongTotals(reply, known) || 'Preparei a prévia abaixo.';
+  }
+  // Pergunta sobre o período: mostra os totais salvos, calculados pelo app
+  const saved = actions.length === 0 ? context?.finance.periodSummary : undefined;
+  const savedLine =
+    saved && MONEY_QUESTION_RE.test(userMessage)
+      ? `Registrado em ${formatMonthPeriod(saved)}: entradas ${formatBRL(saved.totalIncomes)} · saídas ${formatBRL(saved.totalExpenses)} · saldo ${formatBRL(saved.balance)}`
+      : '';
+  return [
+    text,
+    savedLine,
+    shouldShowSummary(summary) ? describeProposalSummary(summary).join('\n') : '',
+    describeUnconverted(unconverted),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -989,6 +1180,7 @@ Você tem acesso ao estado REAL e atualizado do usuário no campo "context". NUN
 Responda EXCLUSIVAMENTE com um objeto JSON válido neste formato exato:
 {
   "reply": "Resposta conversacional clara, direta e executiva em pt-BR, usando os números reais do contexto.",
+  "unconverted": [{ "item": "Item citado que não virou lançamento financeiro", "reason": "Motivo curto" }],
   "insights": ["Observação curta baseada em números reais (opcional, máx. 4)"],
   "actions": [
     {
@@ -1004,8 +1196,8 @@ Regras obrigatórias:
 1. Se o usuário só fez uma pergunta ou pediu análise/resumo, responda com profundidade em "reply" e deixe "actions": [] (ou sugira ações concretas apenas se forem claramente úteis).
 2. Se o usuário pediu para registrar/criar/atualizar/excluir algo (inclusive "apague essa despesa" ou "limpe os lançamentos"), gere os itens correspondentes em "actions" e explique em "reply" que basta clicar em "Confirmar e salvar" para aplicar (toda exclusão exige confirmação e pode ser desfeita).
 3. Tipos válidos para "action":
-   - { "type": "create_transaction", "kind": "EXPENSE"|"INCOME", "description": "...", "category": "Alimentação"|"Transporte"|"Moradia"|"Assinaturas"|"Educação"|"Saúde e Academia"|"Suplementos"|"Cartão de Crédito"|"Lazer"|"Reserva / Metas"|"Dízimo e Ofertas"|"Imprevistos"|"Outros"|"Salário"|"Benefício"|"13º Salário"|"Freelance"|"Reembolso"|"Rendimentos", "amount": 100, "date": "YYYY-MM-DD", "paymentMethod": "Pix"|"Débito"|"Crédito"|"Boleto"|"VR"|"VT"|"Cofrinho", "status": "PAGO"|"PENDENTE", "isPlanned": true, "isFixed": false }
-   - { "type": "update_transaction", "kind": "EXPENSE"|"INCOME", "transactionId": "<id existente>", "status": "PAGO"|"PENDENTE", "amount": 100, "date": "YYYY-MM-DD", "description": "..." }
+   - { "type": "create_transaction", "kind": "EXPENSE"|"INCOME", "description": "...", "category": "Alimentação"|"Transporte"|"Moradia"|"Assinaturas"|"Educação"|"Saúde e Academia"|"Suplementos"|"Cartão de Crédito"|"Lazer"|"Reserva / Metas"|"Dízimo e Ofertas"|"Imprevistos"|"Outros"|"Salário"|"Benefício"|"13º Salário"|"Freelance"|"Reembolso"|"Rendimentos", "amount": 100, "date": "YYYY-MM-DD", "paymentMethod": "Pix"|"Débito"|"Crédito"|"Boleto"|"VR"|"VT"|"Cofrinho", "status": "PAGO"|"PENDENTE", "isPlanned": true, "isFixed": false, "repeatUntil": "YYYY-MM" (opcional), "forecast": "ESTIMATIVA"|"STANDBY" (opcional) }
+   - { "type": "update_transaction", "kind": "EXPENSE"|"INCOME", "transactionId": "<id existente>", "status": "PAGO"|"PENDENTE", "amount": 100, "date": "YYYY-MM-DD", "description": "...", "forecast": "ESTIMATIVA"|"STANDBY"|"NENHUM" (opcional) }
    - { "type": "delete_transaction", "kind": "EXPENSE"|"INCOME", "transactionId": "<id existente em finance.recentTransactions>", "description": "...", "amount": 100, "date": "YYYY-MM-DD", "category": "..." }
    - { "type": "create_goal_movement", "goalId": "<id existente>", "goalName": "...", "monthKey": "YYYY-MM", "movementType": "APORTE"|"RESGATE"|"PAGAMENTO", "amount": 200, "description": "...", "paymentMethod": "Cofrinho"|"Pix" }
    - { "type": "create_weekly_task", "title": "...", "category": "ESTUDOS"|"TREINO_SAUDE"|"ESPIRITUAL"|"PLANEJAMENTO"|"ROTINA_CASA"|"TRABALHO"|"LAZER_SOCIAL", "targetCount": 1, "priority": "ALTA"|"MEDIA"|"BAIXA", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM" }
@@ -1024,7 +1216,19 @@ Regras obrigatórias:
    - Use "create_schedule_block" somente para atividades que se repetem toda semana ("toda terça às 19h", "academia seg/qua/sex").
    - Resolva datas relativas a partir de context.today e responda sempre em YYYY-MM-DD. Sem ano informado, use a próxima ocorrência futura.
    - Se a data estiver incompleta (ex.: só "em março"), pergunte o dia em "reply" e deixe "actions": [].
-   - Para perguntas sobre próximos eventos e prazos, use context.routine.upcomingMilestones.`;
+   - Para perguntas sobre próximos eventos e prazos, use context.routine.upcomingMilestones.
+6. Lançamentos mensais:
+   - Valor mensal em um intervalo de meses ("R$ 500 por mês de Jan a Abr/2027"): gere UMA ação "create_transaction" por item, com "amount" igual ao valor de UM mês, "date" no primeiro mês e "repeatUntil" no último mês ("2027-04"). O app cria um lançamento por mês. NUNCA some os meses em um único lançamento.
+   - Despesa mensal sem data final ("todo mês", "conta fixa"): use "isFixed": true, sem "repeatUntil". O app projeta os próximos meses.
+   - Valor único ou data específica (ex.: 01/08/2027): sem "repeatUntil". Sem dia informado, use o dia 01. Sem forma de pagamento informada, use "Pix"; não deixe de gerar a ação por isso.
+   - Lançamento futuro usa "status": "PENDENTE".
+7. Totais:
+   - NÃO escreva em "reply" a soma dos lançamentos propostos nem comente o cálculo: o app já mostra o total do período citado logo abaixo da sua resposta.
+   - Para perguntas sobre um período já registrado, use somente context.finance.periodSummary. O total de gastos (inclusive "previsto") é "totalExpenses"; "estimatedExpenses" e "standbyExpenses" são apenas partes já incluídas nele. Se ele não existir, diga que só tem os dados de context.monthLabel e peça o período.
+8. Itens sem valor exato em BRL (moeda estrangeira, "revisar assinaturas", "reservar parte do salário"):
+   - NUNCA ignore um item citado, não invente valor e não converta moeda por conta própria. Liste cada um em "unconverted" com o motivo.
+   - Se for algo a fazer ou revisar e houver data ou período (vale o período geral do pedido), crie também um "create_dated_milestone" com título "Lembrete: ..." e category "PLANEJAMENTO"; para um período de meses, use o primeiro e o último dia dele.
+9. "forecast": use "ESTIMATIVA" quando o valor for aproximado ("uns R$ 300", "estimado") e "STANDBY" quando o gasto depender de decisão ("talvez", "em standby", "se der"). Nos demais casos, omita.`;
 
 /* -------------------------------------------------------------------------- */
 /* Fallback Determinístico Local (Modo Demo ou sem chave de IA no servidor)   */
@@ -1112,8 +1316,28 @@ export function buildLocalChatFallback(
       lower,
     );
 
+  const foreignAmounts = findForeignAmounts(message);
+  if (looksLikeEntry && foreignAmounts.length > 0) {
+    const unconverted = foreignAmounts.map(({ code, amount }) => ({
+      item: `${code} ${amount}`,
+      reason: 'valor em moeda estrangeira, sem equivalente em BRL',
+    }));
+    return {
+      reply: `${describeUnconverted(unconverted)}\n\nInforme quanto dá em reais para eu preparar o lançamento.`,
+      actions,
+      insights,
+      rejectedActions: 0,
+      unconverted,
+    };
+  }
+
   if (looksLikeEntry) {
-    const parsed = parseQuickAddInput(message, []);
+    const cited = extractMonthPeriod(message, ctx.today);
+    const isMonthly = cited !== null && cited.start < cited.end && mentionsMonthly(message);
+    const parsed = parseQuickAddInput(
+      isMonthly ? stripMonthlyMark(cited.rest).replace(/^\s*lan[cç](?:a|ar|e)\s+/i, '') : message,
+      [],
+    );
     if (parsed && (parsed.kind === 'EXPENSE' || parsed.kind === 'INCOME')) {
       const action: AssistantChatAction = {
         type: 'create_transaction',
@@ -1121,12 +1345,34 @@ export function buildLocalChatFallback(
         description: parsed.description,
         category: parsed.category,
         amount: parsed.amount,
-        date: ctx.today,
+        date: isMonthly ? `${cited.start}-01` : ctx.today,
         paymentMethod: parsed.paymentMethod,
-        status: parsed.status,
-        isPlanned: false,
+        status: isMonthly && `${cited.start}-01` > ctx.today ? 'PENDENTE' : parsed.status,
+        isPlanned: isMonthly,
         isFixed: false,
+        ...(isMonthly
+          ? { repeatUntil: normalizeRepeatUntil(`${cited.start}-01`, cited.end) }
+          : {}),
       };
+      if (isMonthly) {
+        const period = { start: cited.start, end: cited.end };
+        const summary = summarizeProposals([action], period, ctx.today);
+        return {
+          reply: `Preparei um lançamento por mês para "${action.description}". Confira e clique em "Aceitar e enviar" para aplicar.\n\n${describeProposalSummary(summary).join('\n')}`,
+          actions: [
+            {
+              id: createLocalId('act'),
+              title: defaultActionTitle(action),
+              rationale: 'Um lançamento por mês, com o valor mensal que você informou.',
+              impact: 'medio',
+              action,
+            },
+          ],
+          insights,
+          rejectedActions: 0,
+          period,
+        };
+      }
       actions.push({
         id: createLocalId('act'),
         title: defaultActionTitle(action),
@@ -1313,7 +1559,23 @@ export function buildLocalChatFallback(
     };
   }
 
-  // 5. Resumo financeiro do mês
+  // 5. Resumo financeiro do período citado ou do mês
+  const cited = ctx.finance.periodSummary;
+  if (cited && MONEY_QUESTION_RE.test(lower)) {
+    return {
+      reply: `Em ${formatMonthPeriod(cited)}, você soma ${formatBRL(cited.totalIncomes)} em entradas e ${formatBRL(cited.totalExpenses)} em saídas, com saldo de ${formatBRL(cited.balance)}.`,
+      actions,
+      insights: cited.byMonth
+        .slice(0, 6)
+        .map(
+          (m) =>
+            `${formatMonthPeriod({ start: m.monthKey, end: m.monthKey })}: ${formatBRL(m.incomes)} em entradas, ${formatBRL(m.expenses)} em saídas`,
+        ),
+      rejectedActions: 0,
+      period: { start: cited.start, end: cited.end },
+    };
+  }
+
   if (/(resumo|financeir|saldo|sobra|gastos|m[eê]s|finan[cç]as)/i.test(lower)) {
     const f = ctx.finance;
     insights.push(
