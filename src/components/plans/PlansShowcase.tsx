@@ -36,6 +36,7 @@ import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import { isLocalDemoAllowed } from '@/lib/demoMode';
 import { formatBRL } from '@/lib/format';
+import { buildLoginUrlWithPlanIntent } from '@/lib/planCheckoutIntent';
 import {
   ADD_ONS,
   ALL_FEATURES,
@@ -128,8 +129,17 @@ export function PlansShowcase() {
     setCheckoutNotice(null);
 
     if (!allowLocalDemo) {
+      const loginIntentUrl = buildLoginUrlWithPlanIntent({
+        planTier: targetSub.planTier,
+        billingCycle: targetCycle,
+        includeAiAddon: targetSub.addOns.aiCopilot,
+        ...(targetSub.planTier === 'custom'
+          ? { customFeatures: targetCustomFeatures }
+          : {}),
+      });
+
       if (!isCloudSession) {
-        router.push('/login?next=%2Fplanos');
+        router.push(loginIntentUrl);
         return;
       }
 
@@ -156,7 +166,7 @@ export function PlansShowcase() {
         } | null;
 
         if (res.status === 401) {
-          router.push('/login?next=%2Fplanos');
+          router.push(loginIntentUrl);
           return;
         }
 

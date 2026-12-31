@@ -23,6 +23,7 @@ import {
 } from '@/components/plans/PlanComparisonTable';
 import { cn } from '@/lib/cn';
 import { formatBRL } from '@/lib/format';
+import { buildLoginUrlWithPlanIntent } from '@/lib/planCheckoutIntent';
 import {
   calculateBillingPrice,
   PLAN_ORDER,
@@ -251,7 +252,10 @@ export function PricingSection() {
                       </ul>
 
                       <Link
-                        href="/login"
+                        href={buildLoginUrlWithPlanIntent({
+                          planTier: id,
+                          billingCycle: cycle,
+                        })}
                         className={cn(
                           'mt-7 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors',
                           isPopular

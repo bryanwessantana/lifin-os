@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Loader2, LogOut } from 'lucide-react';
+import { AlertTriangle, Loader2, LogOut, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -10,6 +10,13 @@ import { Button } from '@/components/ui/Button';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { AUTH_PROVIDERS, describeSession } from '@/lib/authProviders';
 import { cn } from '@/lib/cn';
+import {
+  buildSettingsPlanCheckoutPath,
+  parsePlanCheckoutIntentFromParams,
+  parsePlanCheckoutIntentFromPath,
+  toCheckoutPlanSlug,
+} from '@/lib/planCheckoutIntent';
+import { PLANS } from '@/lib/plans';
 import { useClientValue } from '@/lib/useClientValue';
 import type { AuthProviderId } from '@/types/settings';
 
@@ -39,10 +46,14 @@ export function LoginForm() {
 
   const searchString = useClientValue<string>(() => window.location.search, '');
   const searchParams = new URLSearchParams(searchString);
+  const rawNext = sanitizeNextPath(searchParams.get('next'));
+  const planIntent =
+    parsePlanCheckoutIntentFromParams(searchParams) ??
+    parsePlanCheckoutIntentFromPath(rawNext);
   const urlMeta = {
     error: searchParams.get('error') ?? searchParams.get('oauth_error'),
     provider: searchParams.get('provider'),
-    next: sanitizeNextPath(searchParams.get('next')),
+    next: planIntent ? buildSettingsPlanCheckoutPath(planIntent) : rawNext,
   };
 
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +92,20 @@ export function LoginForm() {
     setError(null);
     setStartingState({ provider, forSearch: searchString });
     const startUrl = new URL(`/api/auth/start/${provider}`, window.location.origin);
+    if (planIntent) {
+      startUrl.searchParams.set('plan', toCheckoutPlanSlug(planIntent.planTier));
+      startUrl.searchParams.set('billing', planIntent.billingCycle);
+      if (planIntent.includeAiAddon) {
+        startUrl.searchParams.set('ai', '1');
+      }
+      if (
+        planIntent.planTier === 'custom' &&
+        planIntent.customFeatures &&
+        planIntent.customFeatures.length > 0
+      ) {
+        startUrl.searchParams.set('features', planIntent.customFeatures.join(','));
+      }
+    }
     if (urlMeta.next && urlMeta.next !== '/home') {
       startUrl.searchParams.set('next', urlMeta.next);
     }
@@ -111,6 +136,22 @@ export function LoginForm() {
           </p>
         </div>
 
+        {/* Resumo do plano escolhido antes do login */}
+        {planIntent && (
+          <div className="flex items-start gap-2.5 rounded-2xl border border-cyan-500/25 bg-cyan-500/8 px-3.5 py-2.5 text-xs text-cyan-800 dark:text-cyan-200">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+            <p className="leading-relaxed">
+              Plano selecionado:{' '}
+              <strong className="font-semibold text-[var(--text-primary)]">
+                {PLANS[planIntent.planTier].name}
+                {planIntent.includeAiAddon ? ' + IA' : ''}
+              </strong>{' '}
+              ({planIntent.billingCycle === 'annual' ? 'Anual -20%' : 'Mensal'}) ·{' '}
+              <span className="font-medium">14 dias grátis</span> após entrar.
+            </p>
+          </div>
+        )}
+
         {/* Sessão ativa */}
         {isHydrated && authSession.isAuthenticated && (
           <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/8 p-3">
@@ -124,8 +165,12 @@ export function LoginForm() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button variant="primary" size="xs" onClick={() => router.push('/home')}>
-                Abrir
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => router.push(planIntent ? urlMeta.next : '/home')}
+              >
+                {planIntent ? 'Continuar' : 'Abrir'}
               </Button>
               <Button
                 variant="ghost"

@@ -7,6 +7,11 @@ import {
   getRequiredAuthScopes,
 } from '@/lib/authProviders';
 import {
+  buildSettingsPlanCheckoutPath,
+  parsePlanCheckoutIntentFromParams,
+  parsePlanCheckoutIntentFromPath,
+} from '@/lib/planCheckoutIntent';
+import {
   generateOAuthState,
   generatePkcePair,
   isRequestSecure,
@@ -49,7 +54,11 @@ export async function GET(
     .filter((s) => allowedOptional.has(s));
 
   const requestedScopes = [...new Set([...getRequiredAuthScopes(provider), ...optInScopes])];
-  const next = sanitizeNextPath(request.nextUrl.searchParams.get('next'));
+  const rawNext = sanitizeNextPath(request.nextUrl.searchParams.get('next'));
+  const planIntent =
+    parsePlanCheckoutIntentFromParams(request.nextUrl.searchParams) ??
+    parsePlanCheckoutIntentFromPath(rawNext);
+  const next = planIntent ? buildSettingsPlanCheckoutPath(planIntent) : rawNext;
   const state = generateOAuthState(24);
   const { codeVerifier, codeChallenge } = generatePkcePair();
   const nonce = provider === 'apple' ? generateOAuthState(16) : undefined;
@@ -78,6 +87,7 @@ export async function GET(
       next,
       redirectUri,
       requestedScopes,
+      ...(planIntent ? { planIntent } : {}),
       createdAt: Date.now(),
     },
     isRequestSecure(request),
