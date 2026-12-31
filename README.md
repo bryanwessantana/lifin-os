@@ -177,7 +177,7 @@ Requer **Node.js 20+** e `npm` (`npm ci` para instalação determinística).
 | `npm run dev` | Inicia o servidor de desenvolvimento (`next dev --webpack`) em `http://localhost:3000` |
 | `npx tsc --noEmit` | Verificação estrita de tipos TypeScript |
 | `npm run lint` | Análise estática com ESLint (`eslint-config-next`) |
-| `npm test` | Executa a suíte unitária em `src/lib/*.test.ts` (**166 testes em 52 suítes**) |
+| `npm test` | Executa a suíte unitária em `src/lib/*.test.ts` (**229 testes em 52 suítes**) |
 | `npm run build` | Gera o build de produção (`next build --webpack`) |
 | `npm start` | Inicia o servidor de produção após o build |
 | `npm run db:generate` | Gera migrations SQL via `drizzle-kit generate` |
