@@ -27,6 +27,7 @@ const TABLE_LABELS: Record<string, string> = {
   daily_habits: 'Hábitos',
   habit_logs: 'Registros de hábitos',
   schedule_blocks: 'Blocos da grade',
+  dated_milestones: 'Marcos & prazos',
   training_items: 'Treinos',
   study_items: 'Estudos',
   performance_goals: 'Metas de performance',

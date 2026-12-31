@@ -46,6 +46,8 @@ import {
   type RoutineCategoryId,
   type RoutineWeekData,
   type RoutineWeekSnapshot,
+  type DatedMilestone,
+  type MilestoneStatus,
   type ScheduleBlock,
   type TimeSlot,
   type TrainingStudyPlan,
@@ -146,6 +148,15 @@ export interface BootstrapRawPayload {
     title: string;
     category: string;
     notes: string | null;
+  }>;
+  datedMilestones?: Array<{
+    id: string;
+    startDate: string;
+    endDate: string;
+    title: string;
+    category: string;
+    notes: string | null;
+    status?: MilestoneStatus;
   }>;
   trainingItems: Array<{
     id: string;
@@ -431,6 +442,16 @@ export function mapDatabaseBootstrapToLifeOs(
     notes: b.notes ?? undefined,
   }));
 
+  const datedMilestones: DatedMilestone[] = (raw.datedMilestones ?? []).map((m) => ({
+    id: m.id,
+    title: m.title,
+    startDate: m.startDate,
+    endDate: m.endDate,
+    category: m.category as RoutineCategoryId,
+    notes: m.notes ?? undefined,
+    status: m.status,
+  }));
+
   // Agrupa trainingItems e studyItems de volta em TrainingStudyPlan[]
   const plansMap = new Map<string, TrainingStudyPlan>();
   for (const ti of [...raw.trainingItems].sort((a, b) => a.sortOrder - b.sortOrder)) {
@@ -537,6 +558,7 @@ export function mapDatabaseBootstrapToLifeOs(
     performanceGoals,
     roadmap: Array.isArray(prefs?.roadmap) ? (prefs.roadmap as RoadmapPhase[]) : [],
     weekHistory,
+    datedMilestones,
   };
 
   /* 3. Preferências, Dashboard, Perfil, Plano e Templates */

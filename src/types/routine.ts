@@ -90,6 +90,25 @@ export interface ScheduleBlock {
   notes?: string;
 }
 
+export const MILESTONE_STATUSES = ['pending', 'in_progress', 'completed', 'canceled'] as const;
+
+export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
+
+/**
+ * Evento, marco ou prazo com data real. Diferente de `ScheduleBlock`,
+ * não se repete e não aparece na grade semanal.
+ */
+export interface DatedMilestone {
+  id: string;
+  title: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD (igual a startDate quando dura um dia)
+  category: RoutineCategoryId;
+  notes?: string;
+  /** Ausente em dados anteriores ao campo; equivale a `pending`. */
+  status?: MilestoneStatus;
+}
+
 export type TaskPriority = 'ALTA' | 'MEDIA' | 'BAIXA';
 
 export interface WeeklyTask {
@@ -194,6 +213,8 @@ export interface RoutineWeekData {
   scheduleEndTime?: TimeSlot;
   categories: Record<string, RoutineCategoryConfig>;
   blocks: ScheduleBlock[];
+  /** Ausente em dados locais e backups anteriores aos marcos datados. */
+  datedMilestones?: DatedMilestone[];
   weeklyTasks: WeeklyTask[];
   dailyTasks: DailyHabit[];
   trainingAndStudyPlans: TrainingStudyPlan[];

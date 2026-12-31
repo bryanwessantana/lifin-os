@@ -167,6 +167,9 @@ export function mergeBackupData(
   const existingTaskIds = new Set(current.routineData.weeklyTasks.map((t) => t.id));
   const existingHabitIds = new Set(current.routineData.dailyTasks.map((h) => h.id));
   const existingBlockIds = new Set(current.routineData.blocks.map((b) => b.id));
+  const existingMilestoneIds = new Set(
+    (current.routineData.datedMilestones ?? []).map((m) => m.id),
+  );
 
   const routineData: RoutineWeekData = {
     ...current.routineData,
@@ -181,6 +184,12 @@ export function mergeBackupData(
     blocks: [
       ...current.routineData.blocks,
       ...backup.data.routineData.blocks.filter((b) => !existingBlockIds.has(b.id)),
+    ],
+    datedMilestones: [
+      ...(current.routineData.datedMilestones ?? []),
+      ...(backup.data.routineData.datedMilestones ?? []).filter(
+        (m) => !existingMilestoneIds.has(m.id),
+      ),
     ],
     weekHistory: {
       ...(backup.data.routineData.weekHistory ?? {}),

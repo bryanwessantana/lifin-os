@@ -33,6 +33,7 @@ import {
   resolveManagedServerConfig,
   type AiProvider,
 } from '@/lib/server/aiConfig';
+import { loadDatedMilestones } from '@/lib/server/datedMilestones';
 import {
   invalidateModelCache,
   promoteFallbackModelInCache,
@@ -159,6 +160,7 @@ export async function POST(request: Request) {
       habitRows,
       logRows,
       blockRows,
+      milestoneRows,
       trainingRows,
       studyRows,
       perfGoalRows,
@@ -174,6 +176,7 @@ export async function POST(request: Request) {
       db.select().from(dailyHabits).where(eq(dailyHabits.userId, userId)),
       db.select().from(habitLogs).where(eq(habitLogs.userId, userId)),
       db.select().from(scheduleBlocks).where(eq(scheduleBlocks.userId, userId)),
+      loadDatedMilestones(userId),
       db.select().from(trainingItems).where(eq(trainingItems.userId, userId)),
       db.select().from(studyItems).where(eq(studyItems.userId, userId)),
       db.select().from(performanceGoals).where(eq(performanceGoals.userId, userId)),
@@ -226,6 +229,7 @@ export async function POST(request: Request) {
         dailyHabits: habitRows,
         habitLogs: logRows,
         scheduleBlocks: blockRows,
+        datedMilestones: milestoneRows,
         trainingItems: trainingRows,
         studyItems: studyRows,
         performanceGoals: perfGoalRows,
@@ -406,6 +410,7 @@ export async function POST(request: Request) {
     }
 
     const parsedVision = parseAssistantChatResponse(visionOutcome.chatResult.content, {
+      userMessage: message,
       selectedMonthKey: contextSnapshot.selectedMonthKey,
       todayIso: contextSnapshot.today,
     });
@@ -501,6 +506,7 @@ export async function POST(request: Request) {
   }
 
   const parsed = parseAssistantChatResponse(chatResult.content, {
+    userMessage: message,
     selectedMonthKey: contextSnapshot.selectedMonthKey,
     todayIso: contextSnapshot.today,
   });

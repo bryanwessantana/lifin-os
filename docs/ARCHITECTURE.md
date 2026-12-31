@@ -20,7 +20,7 @@ A aplicação utiliza o App Router em `src/app/` com separação clara entre sit
   - `/home`: Visão Geral configurável, KPIs, gráficos, onboarding guiado e *Command Palette* (`⌘K`).
   - `/finances`: lançamentos, contas fixas, filtros, centros de custo (Business) e modal de importação `.xlsx`.
   - `/goals`: reservas, investimentos e metas financeiras com cálculo de CDB / % do CDI e IR regressivo.
-  - `/routine`, `/routine/schedule`, `/routine/plans`: tarefas semanais, hábitos diários, grade semanal em blocos de 30 min, treinos/estudos, metas de performance e Roadmap Visual.
+  - `/routine`, `/routine/schedule`, `/routine/milestones`, `/routine/plans`: tarefas semanais, hábitos diários, grade semanal em blocos de 30 min, marcos e prazos com data, treinos/estudos, metas de performance e Roadmap Visual.
   - `/performance`: consolidação financeira + rotina e evolução trimestral (`Q1–Q4`).
   - `/assistant`: Assistente IA em tela cheia com pastas, conversas fixadas, áudio (Whisper), visão condicional e prévia → confirmação → Desfazer.
   - `/settings/*`: `Conta & Perfil` (`/settings`), `Aparência` (`/settings/appearance`), `Regras & Metas` (`/settings/rules`), `Dados & Backup` (`/settings/data`), `Contas Bancárias` (`/settings/banks`), `Plano & Assinatura` (`/settings/plan`), `Equipe & Assentos` (`/settings/team`), `IA & Automações` (`/settings/ai`) e `Integrações` (`/settings/integrations`).

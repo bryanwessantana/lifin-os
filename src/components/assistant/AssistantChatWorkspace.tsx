@@ -380,6 +380,7 @@ function deriveEditedActionTitle(action: AssistantChatAction, fallbackTitle: str
     case 'create_weekly_task':
       return action.title.trim() || fallbackTitle;
     case 'create_schedule_block':
+    case 'create_dated_milestone':
       return action.title.trim() || fallbackTitle;
     case 'add_plan_item':
       return action.name.trim() || fallbackTitle;
@@ -451,6 +452,21 @@ function describeActionDetails(action: AssistantChatAction): Array<{ label: stri
         { label: 'Duração', value: `${action.durationSlots * 30} min` },
         { label: 'Categoria', value: action.category },
       ];
+    case 'create_dated_milestone':
+      return [
+        { label: 'Evento', value: action.title },
+        ...(action.endDate === action.startDate
+          ? [{ label: 'Data', value: formatDateBR(action.startDate) }]
+          : [
+              { label: 'Início', value: formatDateBR(action.startDate) },
+              { label: 'Término', value: formatDateBR(action.endDate) },
+            ]),
+        {
+          label: 'Categoria',
+          value: ROUTINE_CATEGORY_LABELS[action.category] ?? action.category,
+        },
+        ...(action.notes ? [{ label: 'Notas', value: action.notes }] : []),
+      ];
     case 'update_performance_goal':
       return [
         { label: 'Meta', value: action.title ?? action.goalId },
@@ -497,6 +513,7 @@ export function AssistantChatWorkspace() {
     addWeeklyTask,
     toggleHabitDay,
     saveScheduleBlock,
+    saveDatedMilestone,
     updatePerformanceGoal,
     togglePlanItem,
     addPlanItem,
@@ -1343,6 +1360,21 @@ export function AssistantChatWorkspace() {
           summaryLines.push(
             `Bloco agendado: "${act.title}" (${DAY_LABELS[act.day]} ${act.startTime})`,
           );
+          appliedCount += 1;
+          appliedActions.push(act);
+          break;
+        }
+        case 'create_dated_milestone': {
+          const { title, startDate, endDate, category, notes } = act;
+          saveDatedMilestone({
+            id: createLocalId('ms'),
+            title,
+            startDate,
+            endDate,
+            category,
+            notes,
+          });
+          summaryLines.push(`Marco criado: "${act.title}" (${formatDateBR(act.startDate)})`);
           appliedCount += 1;
           appliedActions.push(act);
           break;
@@ -2982,6 +3014,100 @@ export function AssistantChatWorkspace() {
                                                             category: e.target
                                                               .value as RoutineCategoryId,
                                                           },
+                                                        })
+                                                      }
+                                                    >
+                                                      {ROUTINE_CATEGORIES.map((cat) => (
+                                                        <option key={cat} value={cat}>
+                                                          {ROUTINE_CATEGORY_LABELS[cat]}
+                                                        </option>
+                                                      ))}
+                                                    </Select>
+                                                  </div>
+                                                </div>
+                                              )}
+
+                                              {draft.type === 'create_dated_milestone' && (
+                                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                                  <div className="sm:col-span-2">
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      Título do marco
+                                                    </label>
+                                                    <Input
+                                                      inputSize="sm"
+                                                      maxLength={120}
+                                                      value={draft.title}
+                                                      onChange={(e) =>
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: { ...draft, title: e.target.value },
+                                                        })
+                                                      }
+                                                    />
+                                                  </div>
+                                                  <div>
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      Início
+                                                    </label>
+                                                    <DatePicker
+                                                      size="sm"
+                                                      ariaLabel="Data de início"
+                                                      value={draft.startDate}
+                                                      onChange={(startDate) =>
+                                                        startDate &&
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: {
+                                                            ...draft,
+                                                            startDate,
+                                                            endDate:
+                                                              draft.endDate === draft.startDate ||
+                                                              draft.endDate < startDate
+                                                                ? startDate
+                                                                : draft.endDate,
+                                                          },
+                                                        })
+                                                      }
+                                                    />
+                                                  </div>
+                                                  <div>
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      Término
+                                                    </label>
+                                                    <DatePicker
+                                                      size="sm"
+                                                      ariaLabel="Data de término"
+                                                      value={draft.endDate}
+                                                      onChange={(endDate) =>
+                                                        endDate &&
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: {
+                                                            ...draft,
+                                                            endDate:
+                                                              endDate < draft.startDate
+                                                                ? draft.startDate
+                                                                : endDate,
+                                                          },
+                                                        })
+                                                      }
+                                                    />
+                                                  </div>
+                                                  <div className="sm:col-span-2">
+                                                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                                                      Categoria
+                                                    </label>
+                                                    <Select
+                                                      selectSize="sm"
+                                                      value={draft.category}
+                                                      onChange={(e) =>
+                                                        setEditingAction({
+                                                          msgId: msg.id,
+                                                          actionId: item.id,
+                                                          draft: { ...draft, category: e.target.value },
                                                         })
                                                       }
                                                     >

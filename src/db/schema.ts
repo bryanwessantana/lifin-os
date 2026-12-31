@@ -52,6 +52,12 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
 
 export const transactionKindEnum = pgEnum('transaction_kind', ['INCOME', 'EXPENSE']);
 export const transactionStatusEnum = pgEnum('transaction_status', ['PAGO', 'PENDENTE']);
+export const milestoneStatusEnum = pgEnum('milestone_status', [
+  'pending',
+  'in_progress',
+  'completed',
+  'canceled',
+]);
 export const paymentMethodEnum = pgEnum('payment_method', [
   'Pix',
   'Boleto',
@@ -429,6 +435,29 @@ export const scheduleBlocks = pgTable(
   (t) => [
     index('schedule_blocks_user_day_idx').on(t.userId, t.day, t.startTime),
     check('schedule_blocks_duration_range', sql`${t.durationSlots} BETWEEN 1 AND 12`),
+  ],
+);
+
+/** Eventos, marcos e prazos com data real (não recorrentes). */
+export const datedMilestones = pgTable(
+  'dated_milestones',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    title: varchar('title', { length: 120 }).notNull(),
+    category: varchar('category', { length: 40 }).notNull(),
+    notes: text('notes'),
+    status: milestoneStatusEnum('status').notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('dated_milestones_user_start_idx').on(t.userId, t.startDate),
+    check('dated_milestones_date_range', sql`${t.endDate} >= ${t.startDate}`),
   ],
 );
 
