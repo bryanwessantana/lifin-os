@@ -817,7 +817,9 @@ export function calculatePeriodAdherenceSnapshots(
 
   // Série trimestral (Q1-Q4): sempre usa rótulos Q1, Q2, Q3, Q4.
   // Exibe apenas até o quarter atual, exceto se já houver dados reportados ou planejados em quarters futuros.
-  const allHistoryEntries = Object.values(routineData.weekHistory ?? {});
+  const allHistoryEntries = Object.values(routineData.weekHistory ?? {}).filter(
+    (week) => !week.tasksOnly,
+  );
   const historyEntries =
     referenceYear !== null
       ? allHistoryEntries.filter((snap) => Number(snap.weekStartDate.slice(0, 4)) === referenceYear)

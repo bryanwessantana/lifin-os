@@ -372,7 +372,10 @@ describe('Mapeamento do Bootstrap PostgreSQL -> LifeOsContext', () => {
           scheduleStartTime: '06:00',
           scheduleEndTime: '22:00',
           dashboardConfig: {},
-          routineCategories: {},
+          routineCategories: {
+            ESTUDOS: { label: 'Entregas', color: '#111111' },
+            __daily: { ESTUDOS: { label: 'Leitura', color: '#222222' } },
+          },
           roadmap: [],
         },
         subscription: {
@@ -392,6 +395,9 @@ describe('Mapeamento do Bootstrap PostgreSQL -> LifeOsContext', () => {
     assert.equal(hydrated.routineData.dailyTasks[0].days.QUA, true);
     assert.equal(hydrated.routineData.dailyTasks[0].days.TER, false);
     assert.equal(hydrated.routineData.trainingAndStudyPlans.length, 2);
+    assert.deepEqual(Object.keys(hydrated.routineData.categories), ['ESTUDOS']);
+    assert.equal(hydrated.routineData.categories.ESTUDOS.label, 'Entregas');
+    assert.equal(hydrated.routineData.dailyCategories?.ESTUDOS.label, 'Leitura');
     assert.equal(hydrated.performancePrefs.weeklyWeight, 60);
     assert.equal(hydrated.performancePrefs.dailyWeight, 40);
     assert.equal(hydrated.performancePrefs.monthlySavingsTarget, 1500);

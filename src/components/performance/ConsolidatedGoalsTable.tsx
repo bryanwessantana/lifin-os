@@ -1,10 +1,12 @@
 'use client';
 
 import { Check, Pencil, Plus, Target, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonClasses } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import {
   Table,
@@ -32,12 +34,19 @@ export function ConsolidatedGoalsTable({
   onChangeMonthlySavingsTarget,
 }: ConsolidatedGoalsTableProps) {
   const { density, activeWorkspace, accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const wsCopy = getWorkspaceCopy(activeWorkspace.type, accountProfile.language);
   const rowPad = density === 'compact' ? 'py-2' : 'py-3.5';
   const hasAnyPlannedGoal = summary.totalPlanned > 0;
 
   const [isEditingSavings, setIsEditingSavings] = useState(false);
   const [savingsDraft, setSavingsDraft] = useState<string>('');
+
+  // A meta de sobra só aparece se o usuário a definiu (ou está definindo agora)
+  const rows = summary.rows.filter(
+    (row) => row.kind !== 'MONTHLY_SURPLUS' || row.hasTarget || isEditingSavings,
+  );
+  const isEmpty = rows.length === 0;
 
   const startEditSavings = () => {
     setSavingsDraft(monthlySavingsTarget > 0 ? String(monthlySavingsTarget) : '');
@@ -74,15 +83,37 @@ export function ConsolidatedGoalsTable({
             <Button
               variant="outline"
               size="sm"
+              className="w-full justify-center sm:w-auto"
               onClick={startEditSavings}
               icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              Adicionar meta de sobra
+              {isEn ? 'Add surplus goal' : 'Adicionar meta de sobra'}
             </Button>
           ) : null
         }
       />
 
+      {isEmpty && (
+        <CardContent>
+          <EmptyState
+            compact
+            icon={<Target />}
+            title={isEn ? 'No financial goals yet' : 'Nenhuma meta financeira criada'}
+            description={
+              isEn
+                ? 'The goals and reserves you create show up here with their progress.'
+                : 'As metas e reservas que você criar aparecem aqui com o progresso de cada uma.'
+            }
+            action={
+              <Link href="/goals" className={buttonClasses('primary', 'sm')}>
+                {isEn ? 'Create goal' : 'Criar meta'}
+              </Link>
+            }
+          />
+        </CardContent>
+      )}
+
+      {summary.goalRows.length > 0 && (
       <CardContent className="space-y-5">
         {/* Resumo Geral de Metas */}
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -147,10 +178,13 @@ export function ConsolidatedGoalsTable({
           </div>
         </div>
       </CardContent>
+      )}
 
+      {!isEmpty && (
+      <>
       {/* Mobile Cards */}
       <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] md:hidden">
-        {summary.rows.map((row) => {
+        {rows.map((row) => {
           const isSavingsRow = row.kind === 'MONTHLY_SURPLUS';
           return (
             <div key={`mob-${row.id}`} className="space-y-3 p-4">
@@ -300,7 +334,7 @@ export function ConsolidatedGoalsTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {summary.rows.map((row) => {
+            {rows.map((row) => {
               const isSavingsRow = row.kind === 'MONTHLY_SURPLUS';
               return (
                 <TableRow key={row.id}>
@@ -451,6 +485,8 @@ export function ConsolidatedGoalsTable({
           </TableBody>
         </Table>
       </div>
+      </>
+      )}
     </Card>
   );
 }

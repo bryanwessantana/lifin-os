@@ -7,6 +7,7 @@ import {
   parseJsonBackup,
   type LifeOsJsonBackup,
 } from '@/lib/jsonBackup';
+import { packRoutineCategories } from '@/lib/routineCategories';
 import type {
   GoalMovementType,
   GoalPriority,
@@ -838,7 +839,7 @@ export function planBackupMigration(
         ? backup.data.routineData.scheduleEndTime
         : '22:30',
     dashboardConfig: (backup.data.dashboardConfig ?? {}) as Record<string, unknown>,
-    routineCategories: (backup.data.routineData.categories ?? {}) as Record<string, unknown>,
+    routineCategories: packRoutineCategories(backup.data.routineData),
     roadmap: Array.isArray(backup.data.routineData.roadmap) ? backup.data.routineData.roadmap : [],
   };
 

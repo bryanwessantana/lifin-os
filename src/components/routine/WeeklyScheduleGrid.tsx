@@ -770,6 +770,7 @@ export function WeeklyScheduleGrid({
             </div>
 
             <RoutineCategoriesManager
+              scope="weekly"
               categories={categories}
               onUpdateCategory={onUpdateCategory}
               onAddCategory={addRoutineCategory}

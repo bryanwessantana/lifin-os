@@ -7,6 +7,7 @@ import { RoutinePageSkeleton } from '@/components/ui/PageSkeletons';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { calculateWeeklyRoutineMetrics } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
+import { getDailyCategories } from '@/lib/routineCategories';
 import { getWorkspaceCopy } from '@/lib/workspaceLabels';
 import { DailyHabitsSection } from './DailyHabitsSection';
 import { DatedMilestonesSection } from './DatedMilestonesSection';
@@ -44,6 +45,7 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
     editWeeklyTask,
     deleteWeeklyTask,
     rolloverWeeklyTasks,
+    moveWeeklyTaskToNextWeek,
     toggleHabitDay,
     addHabit,
     deleteHabit,
@@ -153,12 +155,13 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
             onUpdateCount={updateWeeklyTaskCount}
             onEditTask={editWeeklyTask}
             onDeleteTask={deleteWeeklyTask}
+            onMoveToNextWeek={moveWeeklyTaskToNextWeek}
             onRolloverUncompleted={rolloverWeeklyTasks}
           />
 
           <DailyHabitsSection
             habits={routineData.dailyTasks}
-            categories={routineData.categories}
+            categories={getDailyCategories(routineData)}
             onToggleHabitDay={toggleHabitDay}
             onAddHabit={addHabit}
             onDeleteHabit={deleteHabit}

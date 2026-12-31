@@ -674,6 +674,7 @@ export function validateWeeklyTaskCreate(body: unknown): ValidationResult<Weekly
 export interface WeeklyTaskPatchInput {
   id: string;
   updates: Partial<{
+    weekStartDate: string;
     title: string;
     category: string;
     day: DayOfWeek | null;
@@ -692,6 +693,12 @@ export function validateWeeklyTaskPatch(body: unknown): ValidationResult<WeeklyT
   if (!id.ok) return id;
   const updates: WeeklyTaskPatchInput['updates'] = {};
 
+  if (body.weekStartDate !== undefined) {
+    if (typeof body.weekStartDate !== 'string' || !isValidIsoDate(body.weekStartDate)) {
+      return { ok: false, error: 'Campo "weekStartDate" deve ser YYYY-MM-DD.' };
+    }
+    updates.weekStartDate = body.weekStartDate;
+  }
   if (body.title !== undefined) {
     const v = parseNonEmptyString(body.title, 'title', 140);
     if (!v.ok) return v;

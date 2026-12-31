@@ -28,7 +28,7 @@ const PERSONAL_COPY_PT: WorkspaceCopy = {
   performancePanelTitle: 'Evolução & ritmo rumo às metas',
   consolidatedGoalsTitle: 'Metas Financeiras: Alcançado vs. Faltante / Superado',
   consolidatedGoalsDescription:
-    'Consolidado de metas acumuladas e da meta de sobra do mês selecionado.',
+    'Progresso das metas que você criou e, se definida, da meta de sobra do mês.',
 };
 
 const PERSONAL_COPY_EN: WorkspaceCopy = {
@@ -43,7 +43,7 @@ const PERSONAL_COPY_EN: WorkspaceCopy = {
   performancePanelTitle: 'Progress & pace toward goals',
   consolidatedGoalsTitle: 'Financial Goals: Achieved vs. Remaining / Exceeded',
   consolidatedGoalsDescription:
-    'Consolidated accumulated goals and monthly net-savings target for the selected period.',
+    'Progress of the goals you created and, if set, of the monthly surplus goal.',
 };
 
 const BUSINESS_COPY_PT: WorkspaceCopy = {

@@ -9,6 +9,7 @@ import {
   type DailyHabit,
   type RoutineWeekData,
   type RoutineWeekSnapshot,
+  type WeeklyTask,
 } from '@/types/routine';
 
 function formatWeekLabelFromIso(weekStartDate: string): string {
@@ -87,17 +88,79 @@ export function upsertWeekSnapshot(
   };
 }
 
+function mergeTasks(base: WeeklyTask[], extra: WeeklyTask[]): WeeklyTask[] {
+  const isSame = (a: WeeklyTask, b: WeeklyTask) =>
+    a.id === b.id || (a.title === b.title && a.category === b.category);
+  return [...base, ...extra.filter((task) => !base.some((t) => isSame(t, task)))].map((t) => ({
+    ...t,
+  }));
+}
+
+/**
+ * Move uma tarefa da semana aberta para outra semana, sem sair da atual.
+ * Se a semana de destino ainda não foi aberta, hábitos e grade só são definidos ao abri-la.
+ */
+export function moveWeeklyTaskToWeek(
+  routineData: RoutineWeekData,
+  taskId: string,
+  toWeekStartDate: string,
+): RoutineWeekData {
+  const task = routineData.weeklyTasks.find((t) => t.id === taskId);
+  if (!task) return routineData;
+
+  const target = routineData.weekHistory?.[toWeekStartDate];
+  const weeklyTasks = [...(target?.weeklyTasks ?? []).filter((t) => t.id !== taskId), { ...task }];
+  const snapshot: RoutineWeekSnapshot =
+    target && !target.tasksOnly
+      ? buildRoutineWeekSnapshot(
+          {
+            ...routineData,
+            weekLabel: target.weekLabel,
+            weeklyTasks,
+            dailyTasks: target.dailyTasks,
+            blocks: target.blocks,
+          },
+          toWeekStartDate,
+          undefined,
+          target.updatedAt,
+        )
+      : {
+          weekStartDate: toWeekStartDate,
+          weekLabel: formatWeekLabelFromIso(toWeekStartDate),
+          weeklyTasks,
+          dailyTasks: [],
+          blocks: [],
+          weeklyPercent: 0,
+          dailyPercent: 0,
+          combinedIndex: 0,
+          updatedAt: `${toWeekStartDate}T12:00:00.000Z`,
+          tasksOnly: true,
+        };
+
+  return {
+    ...routineData,
+    weeklyTasks: routineData.weeklyTasks.filter((t) => t.id !== taskId),
+    weekHistory: { ...(routineData.weekHistory ?? {}), [toWeekStartDate]: snapshot },
+  };
+}
+
 /**
  * Troca da semana `fromWeekStartDate` para `toWeekStartDate`:
  * - Salva a semana atual no histórico antes de sair.
- * - Se `toWeekStartDate` já existir no histórico, restaura seus dados.
+ * - Se `toWeekStartDate` já existir no histórico, restaura seus dados. No rollover, as tarefas
+ *   em aberto que ainda não estiverem lá são acrescentadas.
  * - Caso contrário, se `rollover === true`, aplica rollover nas tarefas e zera os checkmarks diários.
  */
 export function switchRoutineWeek(
   routineData: RoutineWeekData,
   fromWeekStartDate: string,
   toWeekStartDate: string,
-  options?: { rollover?: boolean; weights?: { weekly: number; daily: number } },
+  options?: {
+    rollover?: boolean;
+    weights?: { weekly: number; daily: number };
+    /** Gera novos ids para as tarefas levadas no rollover (as originais seguem na semana anterior). */
+    makeTaskId?: () => string;
+  },
 ): RoutineWeekData {
   const weights = options?.weights ?? { weekly: 50, daily: 50 };
   const withSavedFrom = upsertWeekSnapshot(routineData, fromWeekStartDate, weights);
@@ -105,26 +168,34 @@ export function switchRoutineWeek(
     return withSavedFrom;
   }
 
+  const carriedTasks = options?.rollover
+    ? rolloverUncompletedWeeklyTasks(withSavedFrom.weeklyTasks).map((t) =>
+        options.makeTaskId ? { ...t, id: options.makeTaskId() } : t,
+      )
+    : [];
+
   const existingTarget = withSavedFrom.weekHistory?.[toWeekStartDate];
-  if (existingTarget) {
-    return {
+  if (existingTarget && !existingTarget.tasksOnly) {
+    const restored: RoutineWeekData = {
       ...withSavedFrom,
       weekLabel: existingTarget.weekLabel,
-      weeklyTasks: existingTarget.weeklyTasks.map((t) => ({ ...t })),
+      weeklyTasks: mergeTasks(existingTarget.weeklyTasks, carriedTasks),
       dailyTasks: existingTarget.dailyTasks.map((h) => ({
         ...h,
         days: { ...h.days },
       })),
       blocks: existingTarget.blocks.map((b) => ({ ...b })),
     };
+    return options?.rollover ? upsertWeekSnapshot(restored, toWeekStartDate, weights) : restored;
   }
 
+  const movedTasks = existingTarget?.weeklyTasks ?? [];
   const nextLabel = formatWeekLabelFromIso(toWeekStartDate);
   if (options?.rollover) {
     const nextRoutine: RoutineWeekData = {
       ...withSavedFrom,
       weekLabel: nextLabel,
-      weeklyTasks: rolloverUncompletedWeeklyTasks(withSavedFrom.weeklyTasks),
+      weeklyTasks: mergeTasks(movedTasks, carriedTasks),
       dailyTasks: resetDailyHabitMarks(withSavedFrom.dailyTasks),
     };
     return upsertWeekSnapshot(nextRoutine, toWeekStartDate, weights);
@@ -133,6 +204,7 @@ export function switchRoutineWeek(
   const nextRoutine: RoutineWeekData = {
     ...withSavedFrom,
     weekLabel: nextLabel,
+    weeklyTasks: mergeTasks(movedTasks, withSavedFrom.weeklyTasks),
   };
   return upsertWeekSnapshot(nextRoutine, toWeekStartDate, weights);
 }
@@ -167,7 +239,10 @@ export function calculateRoutineConsistencyStreak(
   currentWeekStartDate?: string,
   minWeekPercent = 60,
 ): { consecutiveWeeks: number; totalRecordedWeeks: number } {
-  const snapshots = getSortedWeekSnapshots(routineData, currentWeekStartDate);
+  // Semanas futuras (com tarefas já movidas para elas) não interrompem a sequência
+  const snapshots = getSortedWeekSnapshots(routineData, currentWeekStartDate).filter(
+    (s) => !s.tasksOnly && (!currentWeekStartDate || s.weekStartDate <= currentWeekStartDate),
+  );
   let consecutiveWeeks = 0;
   for (let i = snapshots.length - 1; i >= 0; i--) {
     if (snapshots[i].combinedIndex >= minWeekPercent) {
