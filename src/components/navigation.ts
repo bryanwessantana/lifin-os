@@ -1,7 +1,10 @@
 import {
+  BookOpen,
   CalendarCheck,
   CalendarClock,
   Database,
+  Dumbbell,
+  Flag,
   Gem,
   KeyRound,
   Landmark,
@@ -73,6 +76,30 @@ export const MAIN_NAV: NavItem[] = [
     group: 'routine',
   },
   {
+    href: '/routine/milestones',
+    label: 'Marcos & Prazos',
+    i18nKey: 'nav.milestones',
+    icon: Flag,
+    feature: 'routine',
+    group: 'routine',
+  },
+  {
+    href: '/routine/workouts',
+    label: 'Treinos',
+    i18nKey: 'nav.workouts',
+    icon: Dumbbell,
+    feature: 'routine',
+    group: 'routine',
+  },
+  {
+    href: '/routine/studies',
+    label: 'Estudos',
+    i18nKey: 'nav.studies',
+    icon: BookOpen,
+    feature: 'routine',
+    group: 'routine',
+  },
+  {
     href: '/performance',
     label: 'Performance',
     i18nKey: 'nav.performance',
@@ -115,7 +142,9 @@ const ROUTE_META: Record<string, { title: string; section?: string; icon: Lucide
   '/goals': { title: 'Reservas & Metas', icon: PiggyBank },
   '/routine': { title: 'Foco Semanal', section: 'Rotina', icon: CalendarCheck },
   '/routine/schedule': { title: 'Grade Horária', section: 'Rotina', icon: CalendarClock },
-  '/routine/plans': { title: 'Treinos & Estudos', section: 'Rotina', icon: CalendarCheck },
+  '/routine/milestones': { title: 'Marcos & Prazos', section: 'Rotina', icon: Flag },
+  '/routine/workouts': { title: 'Treinos', section: 'Rotina', icon: Dumbbell },
+  '/routine/studies': { title: 'Estudos', section: 'Rotina', icon: BookOpen },
   '/performance': { title: 'Performance', icon: Target },
   '/assistant': { title: 'Assistente IA', icon: Sparkles },
   '/settings': { title: 'Conta & Perfil', section: 'Configurações', icon: UserRound },
@@ -136,7 +165,6 @@ export function getRouteMeta(pathname: string) {
 
 export function isActivePath(pathname: string, href: string): boolean {
   if (href === '/home') return pathname === '/home';
-  if (href === '/routine') return pathname === '/routine' || pathname === '/routine/plans';
-  if (href === '/routine/schedule') return pathname === '/routine/schedule';
+  if (href === '/routine') return pathname === '/routine';
   return pathname === href || pathname.startsWith(`${href}/`);
 }

@@ -13,6 +13,7 @@ import {
   sanitizePlanSubscription,
   type PlanSubscription,
 } from '@/lib/plans';
+import { DAILY_CATEGORIES_KEY } from '@/lib/routineCategories';
 import type { MonthTemplate } from '@/lib/templates';
 import { DEFAULT_DASHBOARD_CONFIG, type DashboardConfig } from '@/types/dashboard';
 import type {
@@ -46,6 +47,8 @@ import {
   type RoutineCategoryId,
   type RoutineWeekData,
   type RoutineWeekSnapshot,
+  type DatedMilestone,
+  type MilestoneStatus,
   type ScheduleBlock,
   type TimeSlot,
   type TrainingStudyPlan,
@@ -146,6 +149,15 @@ export interface BootstrapRawPayload {
     title: string;
     category: string;
     notes: string | null;
+  }>;
+  datedMilestones?: Array<{
+    id: string;
+    startDate: string;
+    endDate: string;
+    title: string;
+    category: string;
+    notes: string | null;
+    status?: MilestoneStatus;
   }>;
   trainingItems: Array<{
     id: string;
@@ -345,13 +357,11 @@ export function mapDatabaseBootstrapToLifeOs(
   /* 2. RoutineData */
   const baseRoutine = createEmptyRoutineWeekData();
 
-  let mergedCategories: Record<string, RoutineCategoryConfig> = {
-    ...baseRoutine.categories,
-  };
-  if (isObject(prefs?.routineCategories) && Object.keys(prefs.routineCategories).length > 0) {
+  const parseCategories = (raw: unknown): Record<string, RoutineCategoryConfig> | undefined => {
+    if (!isObject(raw)) return undefined;
     const customMap: Record<string, RoutineCategoryConfig> = {};
-    for (const [key, val] of Object.entries(prefs.routineCategories)) {
-      if (!key.trim() || !isObject(val)) continue;
+    for (const [key, val] of Object.entries(raw)) {
+      if (!key.trim() || key === DAILY_CATEGORIES_KEY || !isObject(val)) continue;
       const id = key as RoutineCategoryId;
       const base = baseRoutine.categories[id];
       customMap[id] = {
@@ -362,10 +372,11 @@ export function mapDatabaseBootstrapToLifeOs(
         textClass: typeof val.textClass === 'string' ? val.textClass : base?.textClass ?? 'text-cyan-800',
       };
     }
-    if (Object.keys(customMap).length > 0) {
-      mergedCategories = customMap;
-    }
-  }
+    return Object.keys(customMap).length > 0 ? customMap : undefined;
+  };
+  const storedCategories = isObject(prefs?.routineCategories) ? prefs.routineCategories : {};
+  const mergedCategories = parseCategories(storedCategories) ?? { ...baseRoutine.categories };
+  const dailyCategories = parseCategories(storedCategories[DAILY_CATEGORIES_KEY]);
 
   const activeHabits = raw.dailyHabits
     .filter((h) => h.isActive)
@@ -429,6 +440,16 @@ export function mapDatabaseBootstrapToLifeOs(
     title: b.title,
     category: b.category as RoutineCategoryId,
     notes: b.notes ?? undefined,
+  }));
+
+  const datedMilestones: DatedMilestone[] = (raw.datedMilestones ?? []).map((m) => ({
+    id: m.id,
+    title: m.title,
+    startDate: m.startDate,
+    endDate: m.endDate,
+    category: m.category as RoutineCategoryId,
+    notes: m.notes ?? undefined,
+    status: m.status,
   }));
 
   // Agrupa trainingItems e studyItems de volta em TrainingStudyPlan[]
@@ -530,6 +551,7 @@ export function mapDatabaseBootstrapToLifeOs(
     scheduleStartTime: (prefs?.scheduleStartTime as TimeSlot) || baseRoutine.scheduleStartTime,
     scheduleEndTime: (prefs?.scheduleEndTime as TimeSlot) || baseRoutine.scheduleEndTime,
     categories: mergedCategories,
+    ...(dailyCategories ? { dailyCategories } : {}),
     blocks,
     weeklyTasks: tasksByWeek.get(weekStartDate) ?? [],
     dailyTasks: buildHabitsForWeek(weekStartDate),
@@ -537,6 +559,7 @@ export function mapDatabaseBootstrapToLifeOs(
     performanceGoals,
     roadmap: Array.isArray(prefs?.roadmap) ? (prefs.roadmap as RoadmapPhase[]) : [],
     weekHistory,
+    datedMilestones,
   };
 
   /* 3. Preferências, Dashboard, Perfil, Plano e Templates */

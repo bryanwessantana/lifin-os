@@ -19,7 +19,6 @@ import {
 import { useLifeOs } from '@/context/LifeOsContext';
 import {
   calculateDailyHabitPercent,
-  calculateDailyTasksWeeklyAverage,
 } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
 import { formatPercent } from '@/lib/format';
@@ -64,8 +63,6 @@ export function DailyHabitsSection({
   const effectiveCategory = category in categories ? category : defaultCatId;
   const [targetDays, setTargetDays] = useState('7');
 
-  const weeklyAverage = calculateDailyTasksWeeklyAverage(habits);
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -83,14 +80,7 @@ export function DailyHabitsSection({
     <Card>
       <CardHeader
         icon={<Repeat />}
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {isEn ? 'Daily Habits' : 'Hábitos Diários'}
-            <Badge tone="emerald" className="font-mono">
-              {isEn ? 'Avg' : 'Média'}: {formatPercent(weeklyAverage)}
-            </Badge>
-          </span>
-        }
+        title={isEn ? 'Daily Habits' : 'Hábitos Diários'}
         description={
           isEn
             ? 'Check off each completed day to automatically update your weekly average.'
@@ -135,10 +125,11 @@ export function DailyHabitsSection({
       {isCatsOpen && (
         <CardContent className="border-b border-[var(--border-subtle)]">
           <RoutineCategoriesManager
+            scope="daily"
             categories={categories}
-            onUpdateCategory={updateRoutineCategory}
-            onAddCategory={addRoutineCategory}
-            onDeleteCategory={deleteRoutineCategory}
+            onUpdateCategory={(id, updates) => updateRoutineCategory(id, updates, 'daily')}
+            onAddCategory={(payload) => addRoutineCategory(payload, 'daily')}
+            onDeleteCategory={(id) => deleteRoutineCategory(id, 'daily')}
           />
         </CardContent>
       )}

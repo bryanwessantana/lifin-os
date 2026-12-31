@@ -66,6 +66,7 @@ export function createEmptyRoutineWeekData(): RoutineWeekData {
     weekLabel: 'Semana Atual',
     categories: routineCategories,
     blocks: [],
+    datedMilestones: [],
     weeklyTasks: [],
     dailyTasks: [],
     trainingAndStudyPlans: [],

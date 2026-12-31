@@ -34,7 +34,14 @@ import {
   syncApiRequest,
 } from '@/lib/client/neonSync';
 import { syncGoalsWithExpense } from '@/lib/goalSync';
-import { switchRoutineWeek, upsertWeekSnapshot } from '@/lib/routineHistory';
+import {
+  getDailyCategories,
+  packRoutineCategories,
+  updateCategoriesInScope,
+  type RoutineCategoryMap,
+  type RoutineCategoryScope,
+} from '@/lib/routineCategories';
+import { moveWeeklyTaskToWeek, switchRoutineWeek, upsertWeekSnapshot } from '@/lib/routineHistory';
 import {
   DEFAULT_TIMEZONE,
   ensureMonthRecord,
@@ -59,6 +66,20 @@ import {
   planMonth,
   type PlanMonthMode,
 } from '@/lib/months';
+import {
+  EMPTY_RECURRENCE_CHANGES,
+  applyExpenseUpdates,
+  applyRecurrenceChanges,
+  hasRecurrenceChanges,
+  planExpenseEdit,
+  planForwardDelete,
+  planRecurrenceStart,
+  resolveRecurrenceGroupId,
+  revertRecurrenceChanges,
+  type RecurrenceChanges,
+  type RecurrenceScope,
+  type TransactionUpdates,
+} from '@/lib/recurrence';
 import {
   DEFAULT_PLAN_SUBSCRIPTION,
   getEntitlements,
@@ -157,6 +178,7 @@ import type {
   PlanType,
   RoutineCategoryId,
   RoutineWeekData,
+  DatedMilestone,
   ScheduleBlock,
   TaskPriority,
   TimeSlot,
@@ -260,18 +282,15 @@ interface LifeOsContextValue {
   updateTransaction: (
     kind: 'INCOME' | 'EXPENSE',
     id: string,
-    updates: {
-      amount: number;
-      date: string;
-      isPlanned: boolean;
-      description?: string;
-      category?: IncomeCategory | ExpenseCategory;
-      isFixed?: boolean;
-      goalId?: string;
-      notes?: string;
-    },
+    updates: TransactionUpdates,
+    /** Em contas fixas: só este mês (padrão) ou também os próximos. */
+    scope?: RecurrenceScope,
   ) => void;
-  deleteTransaction: (kind: 'INCOME' | 'EXPENSE', id: string) => void;
+  deleteTransaction: (
+    kind: 'INCOME' | 'EXPENSE',
+    id: string,
+    scope?: RecurrenceScope,
+  ) => void;
   addGoal: (payload: {
     name: string;
     category: GoalCategory;
@@ -310,7 +329,10 @@ interface LifeOsContextValue {
     updates: { title: string; targetCount: number; priority: TaskPriority },
   ) => void;
   deleteWeeklyTask: (id: string) => void;
+  /** Abre a próxima semana levando todas as tarefas em aberto. */
   rolloverWeeklyTasks: () => void;
+  /** Move uma única tarefa para a próxima semana, sem sair da atual. */
+  moveWeeklyTaskToNextWeek: (id: string) => void;
   toggleHabitDay: (habitId: string, day: DayOfWeek) => void;
   addHabit: (payload: {
     title: string;
@@ -320,12 +342,18 @@ interface LifeOsContextValue {
   deleteHabit: (habitId: string) => void;
   saveScheduleBlock: (block: ScheduleBlock) => void;
   deleteScheduleBlock: (blockId: string) => void;
+  saveDatedMilestone: (milestone: DatedMilestone) => void;
+  deleteDatedMilestone: (milestoneId: string) => void;
   updateRoutineCategory: (
     id: RoutineCategoryId,
     updates: { label: string; color: string },
+    scope?: RoutineCategoryScope,
   ) => void;
-  addRoutineCategory: (payload: { label: string; color: string }) => RoutineCategoryId | null;
-  deleteRoutineCategory: (id: RoutineCategoryId) => void;
+  addRoutineCategory: (
+    payload: { label: string; color: string },
+    scope?: RoutineCategoryScope,
+  ) => RoutineCategoryId | null;
+  deleteRoutineCategory: (id: RoutineCategoryId, scope?: RoutineCategoryScope) => void;
   togglePlanItem: (planId: string, itemId: string) => void;
   addTrainingStudyPlan: (payload: {
     title: string;
@@ -1094,12 +1122,91 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
 
   // --- Finance Actions ---
 
+  const recurrenceContext = () => ({
+    currentMonth: getCurrentMonthKey(accountProfile.timezone),
+    makeId: () => (isCloudSession ? makeCloudUuid() : createLocalId('exp')),
+  });
+
+  /**
+   * Persiste o lançamento de origem e, se ele foi salvo, as alterações nos próximos meses.
+   * Se só a série falhar, desfaz apenas as ocorrências futuras.
+   */
+  const persistWithRecurrence = (
+    label: string,
+    request: () => Promise<unknown>,
+    changes: RecurrenceChanges,
+    prevSnapshot: FinanceYearData,
+    rollback: () => void = () => setFinanceData(prevSnapshot),
+  ) => {
+    let sourceSaved = false;
+    persistCloud(
+      label,
+      async () => {
+        await request();
+        sourceSaved = true;
+      },
+      rollback,
+    );
+    if (!hasRecurrenceChanges(changes)) return;
+
+    persistCloud(
+      `${label} (próximos meses)`,
+      async () => {
+        if (!sourceSaved) return;
+        const { skippedIds } = await syncApiRequest<{ skippedIds: string[] }>(
+          '/api/data/transactions/series',
+          'POST',
+          {
+            creates: changes.creates.map((exp) => ({
+              id: exp.id,
+              kind: 'EXPENSE',
+              monthKey: exp.monthKey,
+              description: exp.description,
+              category: exp.category,
+              amount: exp.amount,
+              transactionDate: exp.dueDate,
+              paymentMethod: exp.paymentMethod,
+              status: exp.status,
+              isPlanned: exp.isPlanned,
+              isFixed: exp.isFixed,
+              fixedBillKey: exp.fixedBillId,
+              installmentCurrent: exp.installment?.current,
+              installmentTotal: exp.installment?.total,
+              notes: exp.notes ?? null,
+            })),
+            updates: changes.updates
+              .filter((u) => isUuidString(u.id))
+              .map(({ id, changes: c }) => ({
+                id,
+                description: c.description,
+                category: c.category,
+                amount: c.amount,
+                transactionDate: c.dueDate,
+                isPlanned: c.isPlanned,
+                paymentMethod: c.paymentMethod,
+                fixedBillKey: c.fixedBillId,
+                ...('notes' in c ? { notes: c.notes ?? null } : {}),
+              })),
+            deletes: changes.deletes.filter(isUuidString),
+          },
+        );
+        // Meses que outro dispositivo já havia gerado: descarta a cópia local
+        if (skippedIds.length > 0) {
+          setFinanceData((prev) =>
+            applyRecurrenceChanges(prev, { creates: [], updates: [], deletes: skippedIds }),
+          );
+        }
+      },
+      () => setFinanceData((prev) => revertRecurrenceChanges(prev, changes, prevSnapshot)),
+    );
+  };
+
   const addTransaction = (payload: NewTransactionPayload) => {
     const prevSnapshot = financeData;
-    const stamp = Date.now();
+    // ID único mesmo quando vários lançamentos são criados no mesmo milissegundo
     const id = isCloudSession
       ? makeCloudUuid()
-      : `${payload.kind === 'INCOME' ? 'inc' : 'exp'}-${stamp}`;
+      : createLocalId(payload.kind === 'INCOME' ? 'inc' : 'exp');
     const targetMonthKey: MonthKey = isValidIsoDate(payload.date)
       ? (payload.date.slice(0, 7) as MonthKey)
       : selectedMonthKey;
@@ -1115,8 +1222,37 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     const linkedMovId = linkedGoalId
       ? isCloudSession
         ? makeCloudUuid()
-        : `mov-tx-${stamp}`
+        : `mov-tx-${id}`
       : undefined;
+
+    const expense: ExpenseItem = {
+      id,
+      monthKey: targetMonthKey,
+      description: payload.description,
+      category: payload.category as ExpenseCategory,
+      amount: payload.amount,
+      dueDate: payload.date,
+      paidDate: payload.status === 'PAGO' ? payload.date : undefined,
+      paymentMethod: payload.paymentMethod,
+      status: payload.status,
+      isPlanned: payload.isPlanned,
+      isFixed: payload.isFixed,
+      fixedBillId: payload.fixedBillId,
+      goalId: linkedGoalId,
+      goalMovementId: linkedMovId,
+      ...(payload.notes ? { notes: payload.notes } : {}),
+    };
+    let recurrence = EMPTY_RECURRENCE_CHANGES;
+    if (
+      payload.kind === 'EXPENSE' &&
+      payload.isFixed &&
+      payload.projectRecurrence !== false &&
+      isValidIsoDate(payload.date)
+    ) {
+      const ctx = recurrenceContext();
+      expense.fixedBillId = resolveRecurrenceGroupId(financeData, expense, ctx.makeId);
+      recurrence = planRecurrenceStart(financeData, expense, ctx);
+    }
 
     mutateFinance(`Adicionar ${payload.description}`, (prev) => {
       const { data: withMonth, record: monthRec } = ensureMonthRecord(
@@ -1149,40 +1285,26 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      const item: ExpenseItem = {
-        id,
-        monthKey: targetMonthKey,
-        description: payload.description,
-        category: payload.category as ExpenseCategory,
-        amount: payload.amount,
-        dueDate: payload.date,
-        paidDate: payload.status === 'PAGO' ? payload.date : undefined,
-        paymentMethod: payload.paymentMethod,
-        status: payload.status,
-        isPlanned: payload.isPlanned,
-        isFixed: payload.isFixed,
-        goalId: linkedGoalId,
-        goalMovementId: linkedMovId,
-        ...(payload.notes ? { notes: payload.notes } : {}),
-      };
+      const nextGoals = syncGoalsWithExpense(withMonth.goals, expense);
 
-      const nextGoals = syncGoalsWithExpense(withMonth.goals, item);
-
-      return {
-        ...withMonth,
-        goals: nextGoals,
-        months: {
-          ...withMonth.months,
-          [targetMonthKey]: {
-            ...monthRec,
-            expenses: [...monthRec.expenses, item],
+      return applyRecurrenceChanges(
+        {
+          ...withMonth,
+          goals: nextGoals,
+          months: {
+            ...withMonth.months,
+            [targetMonthKey]: {
+              ...monthRec,
+              expenses: [...monthRec.expenses, expense],
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession) {
-      persistCloud(
+      persistWithRecurrence(
         `Adicionar ${payload.description}`,
         () =>
           syncApiRequest('/api/data/transactions', 'POST', {
@@ -1198,11 +1320,31 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             status: payload.status,
             isPlanned: payload.isPlanned,
             isFixed: payload.kind === 'EXPENSE' ? payload.isFixed : false,
+            fixedBillKey: payload.kind === 'EXPENSE' ? expense.fixedBillId : undefined,
             goalId: linkedGoalId ?? null,
             goalMovementId: linkedMovId ?? null,
             notes: payload.notes ?? null,
           }),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
+        // Remove só este lançamento: outros criados em sequência podem já estar salvos
+        () =>
+          setFinanceData((prev) => {
+            const monthRec = prev.months[targetMonthKey];
+            if (!monthRec) return prev;
+            return {
+              ...prev,
+              goals: syncGoalsWithExpense(prev.goals, expense, { remove: true }),
+              months: {
+                ...prev.months,
+                [targetMonthKey]: {
+                  ...monthRec,
+                  incomes: monthRec.incomes.filter((i) => i.id !== id),
+                  expenses: monthRec.expenses.filter((e) => e.id !== id),
+                },
+              },
+            };
+          }),
       );
     }
   };
@@ -1304,18 +1446,26 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const updateTransaction = (
     kind: 'INCOME' | 'EXPENSE',
     id: string,
-    updates: {
-      amount: number;
-      date: string;
-      isPlanned: boolean;
-      description?: string;
-      category?: IncomeCategory | ExpenseCategory;
-      isFixed?: boolean;
-      goalId?: string;
-      notes?: string;
-    },
+    updates: TransactionUpdates,
+    scope: RecurrenceScope = 'single',
   ) => {
     const prevSnapshot = financeData;
+    const currentExpense =
+      kind === 'EXPENSE'
+        ? financeData.months[selectedMonthKey]?.expenses.find((exp) => exp.id === id)
+        : undefined;
+    const recurrenceEdit = currentExpense
+      ? planExpenseEdit(
+          financeData,
+          currentExpense,
+          applyExpenseUpdates(currentExpense, updates),
+          scope,
+          recurrenceContext(),
+        )
+      : undefined;
+    const recurrence = recurrenceEdit?.changes ?? EMPTY_RECURRENCE_CHANGES;
+    const nextFixedBillId = recurrenceEdit?.after.fixedBillId;
+
     mutateFinance('Editar lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1334,6 +1484,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                       amount: updates.amount,
                       date: updates.date,
                       isPlanned: updates.isPlanned,
+                      paymentMethod: updates.paymentMethod ?? inc.paymentMethod,
                       description:
                         updates.description !== undefined &&
                         updates.description.trim()
@@ -1364,26 +1515,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           ? (exp.goalMovementId ?? (isCloudSession ? makeCloudUuid() : `mov-tx-${exp.id}`))
           : undefined;
         const nextExp: ExpenseItem = {
-          ...exp,
-          description:
-            updates.description !== undefined && updates.description.trim()
-              ? updates.description.trim()
-              : exp.description,
-          category:
-            updates.category !== undefined
-              ? (updates.category as ExpenseCategory)
-              : exp.category,
-          isFixed:
-            updates.isFixed !== undefined ? updates.isFixed : exp.isFixed,
-          amount: updates.amount,
-          dueDate: updates.date,
-          paidDate: exp.status === 'PAGO' ? updates.date : exp.paidDate,
-          isPlanned: updates.isPlanned,
+          ...applyExpenseUpdates(exp, updates),
+          fixedBillId: nextFixedBillId ?? exp.fixedBillId,
           goalId: nextGoalId,
           goalMovementId: nextMovId,
-          ...(updates.notes !== undefined
-            ? { notes: updates.notes || undefined }
-            : {}),
         };
         updatedExpense = nextExp;
         return nextExp;
@@ -1396,21 +1531,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           })
         : prev.goals;
 
-      return {
-        ...prev,
-        goals: nextGoals,
-        months: {
-          ...prev.months,
-          [selectedMonthKey]: {
-            ...monthRec,
-            expenses: nextExpenses,
+      return applyRecurrenceChanges(
+        {
+          ...prev,
+          goals: nextGoals,
+          months: {
+            ...prev.months,
+            [selectedMonthKey]: {
+              ...monthRec,
+              expenses: nextExpenses,
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession && isUuidString(id)) {
-      persistCloud(
+      persistWithRecurrence(
         'Editar lançamento',
         () =>
           syncApiRequest('/api/data/transactions', 'PATCH', {
@@ -1420,17 +1558,37 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             isPlanned: updates.isPlanned,
             ...(updates.description !== undefined ? { description: updates.description } : {}),
             ...(updates.category !== undefined ? { category: updates.category } : {}),
+            ...(updates.paymentMethod !== undefined
+              ? { paymentMethod: updates.paymentMethod }
+              : {}),
             ...(updates.isFixed !== undefined ? { isFixed: updates.isFixed } : {}),
+            ...(nextFixedBillId !== currentExpense?.fixedBillId
+              ? { fixedBillKey: nextFixedBillId }
+              : {}),
             ...(updates.goalId !== undefined ? { goalId: updates.goalId || null } : {}),
             ...(updates.notes !== undefined ? { notes: updates.notes || null } : {}),
           }),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
       );
     }
   };
 
-  const deleteTransaction = (kind: 'INCOME' | 'EXPENSE', id: string) => {
+  const deleteTransaction = (
+    kind: 'INCOME' | 'EXPENSE',
+    id: string,
+    scope: RecurrenceScope = 'single',
+  ) => {
     const prevSnapshot = financeData;
+    const currentExpense =
+      kind === 'EXPENSE'
+        ? financeData.months[selectedMonthKey]?.expenses.find((exp) => exp.id === id)
+        : undefined;
+    const recurrence =
+      scope === 'forward' && currentExpense?.isFixed
+        ? planForwardDelete(financeData, currentExpense)
+        : EMPTY_RECURRENCE_CHANGES;
+
     mutateFinance('Excluir lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1443,31 +1601,35 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         ? syncGoalsWithExpense(prev.goals, targetExpense, { remove: true })
         : prev.goals;
 
-      return {
-        ...prev,
-        goals: nextGoals,
-        months: {
-          ...prev.months,
-          [selectedMonthKey]: {
-            ...monthRec,
-            incomes:
-              kind === 'INCOME'
-                ? monthRec.incomes.filter((inc) => inc.id !== id)
-                : monthRec.incomes,
-            expenses:
-              kind === 'EXPENSE'
-                ? monthRec.expenses.filter((exp) => exp.id !== id)
-                : monthRec.expenses,
+      return applyRecurrenceChanges(
+        {
+          ...prev,
+          goals: nextGoals,
+          months: {
+            ...prev.months,
+            [selectedMonthKey]: {
+              ...monthRec,
+              incomes:
+                kind === 'INCOME'
+                  ? monthRec.incomes.filter((inc) => inc.id !== id)
+                  : monthRec.incomes,
+              expenses:
+                kind === 'EXPENSE'
+                  ? monthRec.expenses.filter((exp) => exp.id !== id)
+                  : monthRec.expenses,
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession && isUuidString(id)) {
-      persistCloud(
+      persistWithRecurrence(
         'Excluir lançamento',
         () => syncApiRequest(`/api/data/transactions?id=${encodeURIComponent(id)}`, 'DELETE'),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
       );
     }
   };
@@ -1951,22 +2113,72 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const rolloverWeeklyTasks = () => {
+    const label = 'Avançar semana';
     const nextStart = addDaysIso(weekStartDate, 7);
-    pushUndo('Avançar semana (rollover)');
-    setRoutineData((prev) => {
-      const next = switchRoutineWeek(prev, weekStartDate, nextStart, {
-        rollover: true,
-      });
-      reportWrite(saveRoutineData(next, activeNamespace));
-      return next;
-    });
-    setWeekStartDateState(nextStart);
-    reportWrite(
-      saveUiDates(
-        { selectedMonthKey, weekStartDate: nextStart },
-        activeNamespace,
-      ),
+    const prevSnapshot = routineData;
+    const prevStart = weekStartDate;
+    const knownIds = new Set(
+      (routineData.weekHistory?.[nextStart]?.weeklyTasks ?? []).map((t) => t.id),
     );
+    // No Neon cada linha pertence a uma semana: as tarefas levadas são cópias com id próprio
+    const next = switchRoutineWeek(routineData, weekStartDate, nextStart, {
+      rollover: true,
+      makeTaskId: isCloudSession ? makeCloudUuid : undefined,
+    });
+
+    pushUndo(label);
+    setLastActionNotice(`${label} ${isCloudSession ? 'salvo no Neon.' : 'salvo localmente.'}`);
+    setRoutineData(next);
+    setWeekStartDateState(nextStart);
+
+    if (isCloudSession) {
+      const carried = next.weeklyTasks.filter((t) => !knownIds.has(t.id));
+      if (carried.length === 0) return;
+      persistCloud(
+        label,
+        async () => {
+          for (const task of carried) {
+            await syncApiRequest('/api/data/weekly-tasks', 'POST', {
+              id: task.id,
+              weekStartDate: nextStart,
+              title: task.title,
+              category: task.category,
+              day: task.day ?? null,
+              targetCount: task.targetCount,
+              completedCount: task.completedCount,
+              progressPercent: task.progressPercent,
+              isCompleted: task.isCompleted,
+              priority: task.priority,
+              notes: task.notes,
+            });
+          }
+        },
+        () => {
+          setRoutineData(prevSnapshot);
+          setWeekStartDateState(prevStart);
+        },
+      );
+      return;
+    }
+
+    reportWrite(saveRoutineData(next, activeNamespace));
+    reportWrite(saveUiDates({ selectedMonthKey, weekStartDate: nextStart }, activeNamespace));
+  };
+
+  const moveWeeklyTaskToNextWeek = (id: string) => {
+    const label = 'Mover tarefa para a próxima semana';
+    const nextStart = addDaysIso(weekStartDate, 7);
+    const prevSnapshot = routineData;
+    mutateRoutine(label, (prev) => moveWeeklyTaskToWeek(prev, id, nextStart));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        label,
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'PATCH', { id, weekStartDate: nextStart }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const toggleHabitDay = (habitId: string, day: DayOfWeek) => {
@@ -2125,43 +2337,96 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const updateRoutineCategory = (
-    id: RoutineCategoryId,
-    updates: { label: string; color: string },
-  ) => {
+  const saveDatedMilestone = (milestone: DatedMilestone) => {
     const prevSnapshot = routineData;
-    const nextCategories = {
-      ...routineData.categories,
-      [id]: {
-        ...routineData.categories[id],
-        label: updates.label,
-        color: updates.color,
-      },
-    };
-    mutateRoutine('Atualizar categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
-    }));
+    const exists = (routineData.datedMilestones ?? []).some((m) => m.id === milestone.id);
+    const item: DatedMilestone =
+      !exists && isCloudSession && !isUuidString(milestone.id)
+        ? { ...milestone, id: makeCloudUuid() }
+        : milestone;
+    const label = `${exists ? 'Atualizar' : 'Criar'} marco "${item.title}"`;
+
+    mutateRoutine(label, (prev) => {
+      const list = prev.datedMilestones ?? [];
+      return {
+        ...prev,
+        datedMilestones: exists
+          ? list.map((m) => (m.id === item.id ? item : m))
+          : [...list, item],
+      };
+    });
 
     if (isCloudSession) {
       persistCloud(
-        'Atualizar categoria da rotina',
+        label,
         () =>
-          syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
+          syncApiRequest('/api/data/dated-milestones', exists ? 'PATCH' : 'POST', {
+            ...item,
+            notes: item.notes ?? null,
           }),
         () => setRoutineData(prevSnapshot),
       );
     }
   };
 
-  const addRoutineCategory = (payload: {
-    label: string;
-    color: string;
-  }): RoutineCategoryId | null => {
+  const deleteDatedMilestone = (milestoneId: string) => {
+    const prevSnapshot = routineData;
+    mutateRoutine('Excluir marco', (prev) => ({
+      ...prev,
+      datedMilestones: (prev.datedMilestones ?? []).filter((m) => m.id !== milestoneId),
+    }));
+
+    if (isCloudSession && isUuidString(milestoneId)) {
+      persistCloud(
+        'Excluir marco',
+        () =>
+          syncApiRequest(
+            `/api/data/dated-milestones?id=${encodeURIComponent(milestoneId)}`,
+            'DELETE',
+          ),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+  };
+
+  const mutateRoutineCategories = (
+    label: string,
+    scope: RoutineCategoryScope,
+    update: (current: RoutineCategoryMap) => RoutineCategoryMap,
+  ) => {
+    const prevSnapshot = routineData;
+    const next = updateCategoriesInScope(routineData, scope, update);
+    mutateRoutine(label, (prev) => ({ ...prev, ...next }));
+
+    if (isCloudSession) {
+      persistCloud(
+        label,
+        () =>
+          syncApiRequest('/api/data/preferences', 'PATCH', {
+            routineCategories: packRoutineCategories(next),
+          }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
+  };
+
+  const updateRoutineCategory = (
+    id: RoutineCategoryId,
+    updates: { label: string; color: string },
+    scope: RoutineCategoryScope = 'weekly',
+  ) => {
+    mutateRoutineCategories('Atualizar categoria da rotina', scope, (current) => ({
+      ...current,
+      [id]: { ...current[id], label: updates.label, color: updates.color },
+    }));
+  };
+
+  const addRoutineCategory = (
+    payload: { label: string; color: string },
+    scope: RoutineCategoryScope = 'weekly',
+  ): RoutineCategoryId | null => {
     const trimmed = payload.label.trim();
     if (!trimmed) return null;
-    const prevSnapshot = routineData;
     const slug = trimmed
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
@@ -2170,15 +2435,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       .replace(/^_+|_+$/g, '')
       .slice(0, 24);
     const baseId = slug || 'CUSTOM';
+    const taken = { ...routineData.categories, ...routineData.dailyCategories };
     let id: RoutineCategoryId = baseId;
     let suffix = 2;
-    while (id in routineData.categories) {
+    while (id in taken) {
       id = `${baseId}_${suffix}`;
       suffix += 1;
     }
 
-    const nextCategories = {
-      ...routineData.categories,
+    mutateRoutineCategories('Criar categoria da rotina', scope, (current) => ({
+      ...current,
       [id]: {
         id,
         label: trimmed,
@@ -2186,47 +2452,21 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         bgClass: 'bg-cyan-100',
         textClass: 'text-cyan-800',
       },
-    };
-    mutateRoutine('Criar categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
     }));
-
-    if (isCloudSession) {
-      persistCloud(
-        'Criar categoria da rotina',
-        () =>
-          syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
-          }),
-        () => setRoutineData(prevSnapshot),
-      );
-    }
     return id;
   };
 
-  const deleteRoutineCategory = (id: RoutineCategoryId) => {
-    const keys = Object.keys(routineData.categories);
-    if (keys.length <= 1 || !(id in routineData.categories)) return;
-    const prevSnapshot = routineData;
-    const nextCategories = { ...routineData.categories };
-    delete nextCategories[id];
-
-    mutateRoutine('Remover categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
-    }));
-
-    if (isCloudSession) {
-      persistCloud(
-        'Remover categoria da rotina',
-        () =>
-          syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
-          }),
-        () => setRoutineData(prevSnapshot),
-      );
-    }
+  const deleteRoutineCategory = (
+    id: RoutineCategoryId,
+    scope: RoutineCategoryScope = 'weekly',
+  ) => {
+    const current = scope === 'daily' ? getDailyCategories(routineData) : routineData.categories;
+    if (Object.keys(current).length <= 1 || !(id in current)) return;
+    mutateRoutineCategories('Remover categoria da rotina', scope, (map) => {
+      const next = { ...map };
+      delete next[id];
+      return next;
+    });
   };
 
   const togglePlanItem = (planId: string, itemId: string) => {
@@ -2890,7 +3130,11 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     pushUndo('Restaurar rotina');
     const weekStart = getCurrentWeekStartDate(accountProfile.timezone);
     setWeekStartDate(weekStart);
-    const empty = createEmptyRoutineWeekData();
+    // Marcos datados não fazem parte da semana, então sobrevivem à restauração dela
+    const empty = {
+      ...createEmptyRoutineWeekData(),
+      datedMilestones: routineData.datedMilestones ?? [],
+    };
     setRoutineData(empty);
     reportWrite(saveRoutineData(empty, activeNamespace));
   };
@@ -3670,11 +3914,14 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         editWeeklyTask,
         deleteWeeklyTask,
         rolloverWeeklyTasks,
+        moveWeeklyTaskToNextWeek,
         toggleHabitDay,
         addHabit,
         deleteHabit,
         saveScheduleBlock,
         deleteScheduleBlock,
+        saveDatedMilestone,
+        deleteDatedMilestone,
         updateRoutineCategory,
         addRoutineCategory,
         deleteRoutineCategory,

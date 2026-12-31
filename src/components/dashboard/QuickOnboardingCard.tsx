@@ -43,7 +43,7 @@ export function QuickOnboardingCard({
   const isEn = lang === 'en';
   const [editingTarget, setEditingTarget] = useState(false);
   const [targetInput, setTargetInput] = useState(
-    monthlySavingsTarget > 0 ? String(monthlySavingsTarget) : '1000',
+    monthlySavingsTarget > 0 ? String(monthlySavingsTarget) : '',
   );
 
   const step1Done = monthlySavingsTarget > 0;

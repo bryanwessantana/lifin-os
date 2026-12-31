@@ -1,6 +1,7 @@
 import { formatBRL } from './format';
 import { getMonthLabel } from './months';
 import { FEATURE_LABELS, SEARCH_KIND_FEATURES, getRouteFeature, type FeatureId } from './plans';
+import { getDailyCategories } from './routineCategories';
 import type { FinanceYearData, MonthKey } from '../types/finance';
 import type { RoutineWeekData } from '../types/routine';
 
@@ -47,7 +48,9 @@ export const ROUTE_ENTRIES: SearchEntry[] = [
   { id: 'route-goals', kind: 'route', title: 'Reservas & Metas', href: '/goals', keywords: 'reservas investimentos metas aportes cofrinho goals' },
   { id: 'route-routine', kind: 'route', title: 'Rotina · Foco Semanal', href: '/routine', keywords: 'hábitos tarefas foco rotina' },
   { id: 'route-routine-schedule', kind: 'route', title: 'Rotina · Grade Horária', href: '/routine/schedule', keywords: 'agenda grade horários blocos templates rotina' },
-  { id: 'route-routine-plans', kind: 'route', title: 'Rotina · Treinos & Estudos', href: '/routine/plans', keywords: 'treinos academia estudos metas performance rotina' },
+  { id: 'route-routine-milestones', kind: 'route', title: 'Rotina · Marcos & Prazos', href: '/routine/milestones', keywords: 'eventos marcos prazos datas calendário deadline milestones rotina' },
+  { id: 'route-routine-workouts', kind: 'route', title: 'Rotina · Treinos', href: '/routine/workouts', keywords: 'treinos academia exercícios workouts rotina' },
+  { id: 'route-routine-studies', kind: 'route', title: 'Rotina · Estudos', href: '/routine/studies', keywords: 'estudos cursos módulos faculdade studies rotina' },
   { id: 'route-performance', kind: 'route', title: 'Performance', href: '/performance', keywords: 'metas aderência consistência goals' },
   { id: 'route-assistant', kind: 'route', title: 'Assistente IA', href: '/assistant', keywords: 'ia ai copiloto chat automacao assistente' },
   { id: 'route-settings', kind: 'route', title: 'Conta & Perfil', href: '/settings', keywords: 'configurações foto avatar perfil settings' },
@@ -141,7 +144,7 @@ export function buildSearchIndex(
       id: `habit-${h.id}`,
       kind: 'habit',
       title: h.title,
-      subtitle: `Meta ${h.targetDaysPerWeek}x/semana · ${routine.categories[h.category]?.label ?? h.category}`,
+      subtitle: `Meta ${h.targetDaysPerWeek}x/semana · ${getDailyCategories(routine)[h.category]?.label ?? h.category}`,
       href: '/routine',
     });
   }

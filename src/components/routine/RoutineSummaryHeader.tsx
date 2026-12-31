@@ -93,7 +93,7 @@ export function RoutineSummaryHeader({
       />
 
       <StatTile
-        label={isEn ? 'Habits (Avg)' : 'Hábitos (Média)'}
+        label={isEn ? 'Daily Habits' : 'Hábitos Diários'}
         value={formatPercent(metrics.dailyTasksAveragePercent)}
         tone="emerald"
         icon={<Flame />}

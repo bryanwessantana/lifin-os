@@ -33,6 +33,7 @@ import {
   resolveManagedServerConfig,
   type AiProvider,
 } from '@/lib/server/aiConfig';
+import { loadDatedMilestones } from '@/lib/server/datedMilestones';
 import {
   invalidateModelCache,
   promoteFallbackModelInCache,
@@ -159,6 +160,7 @@ export async function POST(request: Request) {
       habitRows,
       logRows,
       blockRows,
+      milestoneRows,
       trainingRows,
       studyRows,
       perfGoalRows,
@@ -174,6 +176,7 @@ export async function POST(request: Request) {
       db.select().from(dailyHabits).where(eq(dailyHabits.userId, userId)),
       db.select().from(habitLogs).where(eq(habitLogs.userId, userId)),
       db.select().from(scheduleBlocks).where(eq(scheduleBlocks.userId, userId)),
+      loadDatedMilestones(userId),
       db.select().from(trainingItems).where(eq(trainingItems.userId, userId)),
       db.select().from(studyItems).where(eq(studyItems.userId, userId)),
       db.select().from(performanceGoals).where(eq(performanceGoals.userId, userId)),
@@ -226,6 +229,7 @@ export async function POST(request: Request) {
         dailyHabits: habitRows,
         habitLogs: logRows,
         scheduleBlocks: blockRows,
+        datedMilestones: milestoneRows,
         trainingItems: trainingRows,
         studyItems: studyRows,
         performanceGoals: perfGoalRows,
@@ -249,6 +253,7 @@ export async function POST(request: Request) {
       performancePrefs: hydrated.performancePrefs,
       selectedMonthKey: activeMonthKey,
       todayIso,
+      userMessage: message,
     });
 
     const rawAiPref =
@@ -353,6 +358,7 @@ export async function POST(request: Request) {
           reply: localRes.reply,
           actions: localRes.actions,
           insights: localRes.insights,
+          period: localRes.period,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -406,6 +412,8 @@ export async function POST(request: Request) {
     }
 
     const parsedVision = parseAssistantChatResponse(visionOutcome.chatResult.content, {
+      userMessage: message,
+      context: contextSnapshot,
       selectedMonthKey: contextSnapshot.selectedMonthKey,
       todayIso: contextSnapshot.today,
     });
@@ -421,6 +429,7 @@ export async function POST(request: Request) {
         reply: parsedVision.reply,
         actions: parsedVision.actions,
         insights: parsedVision.insights,
+        period: parsedVision.period,
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -490,6 +499,7 @@ export async function POST(request: Request) {
           reply: localRes.reply,
           actions: localRes.actions,
           insights: localRes.insights,
+          period: localRes.period,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -501,6 +511,8 @@ export async function POST(request: Request) {
   }
 
   const parsed = parseAssistantChatResponse(chatResult.content, {
+    userMessage: message,
+    context: contextSnapshot,
     selectedMonthKey: contextSnapshot.selectedMonthKey,
     todayIso: contextSnapshot.today,
   });
@@ -516,6 +528,7 @@ export async function POST(request: Request) {
       reply: parsed.reply,
       actions: parsed.actions,
       insights: parsed.insights,
+      period: parsed.period,
     },
     { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );

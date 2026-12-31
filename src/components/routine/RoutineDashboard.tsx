@@ -1,30 +1,35 @@
 'use client';
 
-import { CalendarClock, Dumbbell, ListChecks } from 'lucide-react';
+import { BookOpen, CalendarClock, Dumbbell, Flag, ListChecks } from 'lucide-react';
 import Link from 'next/link';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { RoutinePageSkeleton } from '@/components/ui/PageSkeletons';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { calculateWeeklyRoutineMetrics } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
+import { getDailyCategories } from '@/lib/routineCategories';
 import { getWorkspaceCopy } from '@/lib/workspaceLabels';
 import { DailyHabitsSection } from './DailyHabitsSection';
-import { PlansAndGoalsSection } from './PlansAndGoalsSection';
+import { DatedMilestonesSection } from './DatedMilestonesSection';
+import { PlansSection } from './PlansSection';
 import { RoutineSummaryHeader, RoutineWeekControls } from './RoutineSummaryHeader';
 import { WeeklyScheduleGrid } from './WeeklyScheduleGrid';
 import { WeeklyTasksSection } from './WeeklyTasksSection';
 
-export type RoutineView = 'focus' | 'schedule' | 'plans';
+export type RoutineView = 'focus' | 'schedule' | 'milestones' | 'workouts' | 'studies';
 
 const ROUTINE_TABS: Array<{
   id: RoutineView;
   href: string;
-  label: string;
+  /** Rótulo curto, usado enquanto as cinco abas não cabem por extenso. */
+  short: { pt: string; en: string };
   icon: typeof ListChecks;
 }> = [
-  { id: 'focus', href: '/routine', label: 'Foco Semanal', icon: ListChecks },
-  { id: 'schedule', href: '/routine/schedule', label: 'Grade Horária', icon: CalendarClock },
-  { id: 'plans', href: '/routine/plans', label: 'Treinos & Estudos', icon: Dumbbell },
+  { id: 'focus', href: '/routine', short: { pt: 'Foco', en: 'Focus' }, icon: ListChecks },
+  { id: 'schedule', href: '/routine/schedule', short: { pt: 'Grade', en: 'Grid' }, icon: CalendarClock },
+  { id: 'milestones', href: '/routine/milestones', short: { pt: 'Marcos', en: 'Dates' }, icon: Flag },
+  { id: 'workouts', href: '/routine/workouts', short: { pt: 'Treinos', en: 'Workouts' }, icon: Dumbbell },
+  { id: 'studies', href: '/routine/studies', short: { pt: 'Estudos', en: 'Studies' }, icon: BookOpen },
 ];
 
 export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
@@ -42,15 +47,16 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
     editWeeklyTask,
     deleteWeeklyTask,
     rolloverWeeklyTasks,
+    moveWeeklyTaskToNextWeek,
     toggleHabitDay,
     addHabit,
     deleteHabit,
     saveScheduleBlock,
     deleteScheduleBlock,
+    saveDatedMilestone,
+    deleteDatedMilestone,
     updateRoutineCategory,
     togglePlanItem,
-    updatePerformanceGoal,
-    toggleRoadmapMilestone,
     resetRoutine,
   } = useLifeOs();
 
@@ -70,57 +76,49 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
 
   return (
     <PageContainer>
-      {/* Barra unificada: Abas (3 colunas no mobile sem corte) à esquerda | Intervalo Seg–Dom clicável + Restaurar à direita */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-[var(--shadow-card)] lg:flex-row lg:items-center lg:justify-between">
+      {/* Barra unificada: Abas (5 colunas no mobile sem corte) à esquerda | Intervalo Seg–Dom clicável + Restaurar à direita */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-[var(--shadow-card)] min-[1400px]:flex-row min-[1400px]:flex-wrap min-[1400px]:items-center min-[1400px]:justify-between">
         <div className="flex min-w-0 items-center gap-2">
           <nav
             aria-label={accountProfile.language === 'en' ? 'Routine sections' : 'Seções da Rotina'}
-            className="grid w-full grid-cols-3 gap-1 sm:flex sm:w-auto sm:items-center"
+            className="grid w-full grid-cols-5 gap-1 sm:flex sm:w-auto sm:items-center"
           >
             {ROUTINE_TABS.map((tab) => {
               const active = view === tab.id;
               const Icon = tab.icon;
               const isEn = accountProfile.language === 'en';
-              const shortLabel =
-                tab.id === 'focus'
-                  ? isEn
-                    ? 'Focus'
-                    : 'Foco'
-                  : tab.id === 'schedule'
-                    ? isEn
-                      ? 'Grid'
-                      : 'Grade'
-                    : isEn
-                      ? 'Plans'
-                      : 'Treinos';
               return (
                 <Link
                   key={tab.id}
                   href={tab.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'inline-flex min-h-[38px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition-colors sm:justify-start sm:gap-2 sm:px-3 sm:py-1.5 sm:text-sm',
+                    'inline-flex min-h-[38px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-0.5 py-2 text-[11px] font-semibold transition-colors sm:justify-start sm:gap-2 sm:px-3 sm:py-1.5 sm:text-sm',
                     active
                       ? 'bg-[#111827] text-white shadow-xs dark:bg-[var(--bg-subtle)] dark:text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-                  <span className="truncate sm:hidden">{shortLabel}</span>
-                  <span className="hidden truncate sm:inline">{wsCopy.routineTabs[tab.id]}</span>
+                  {/* No celular, cinco abas só cabem sem corte usando apenas o texto */}
+                  <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+                  <span className="truncate lg:hidden">{isEn ? tab.short.en : tab.short.pt}</span>
+                  <span className="hidden truncate lg:inline">{wsCopy.routineTabs[tab.id]}</span>
                 </Link>
               );
             })}
           </nav>
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2 lg:border-t-0 lg:pt-0">
-          <RoutineWeekControls
-            weekStartDate={weekStartDate}
-            onChangeWeekStartDate={setWeekStartDate}
-            onResetRoutine={resetRoutine}
-          />
-        </div>
+        {/* Marcos têm data própria: a semana selecionada não se aplica a eles */}
+        {view !== 'milestones' && (
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2 min-[1400px]:border-t-0 min-[1400px]:pt-0">
+            <RoutineWeekControls
+              weekStartDate={weekStartDate}
+              onChangeWeekStartDate={setWeekStartDate}
+              onResetRoutine={resetRoutine}
+            />
+          </div>
+        )}
       </div>
 
       <RoutineSummaryHeader
@@ -141,12 +139,13 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
             onUpdateCount={updateWeeklyTaskCount}
             onEditTask={editWeeklyTask}
             onDeleteTask={deleteWeeklyTask}
+            onMoveToNextWeek={moveWeeklyTaskToNextWeek}
             onRolloverUncompleted={rolloverWeeklyTasks}
           />
 
           <DailyHabitsSection
             habits={routineData.dailyTasks}
-            categories={routineData.categories}
+            categories={getDailyCategories(routineData)}
             onToggleHabitDay={toggleHabitDay}
             onAddHabit={addHabit}
             onDeleteHabit={deleteHabit}
@@ -164,14 +163,21 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
         />
       )}
 
-      {view === 'plans' && (
-        <PlansAndGoalsSection
+      {view === 'milestones' && (
+        <DatedMilestonesSection
+          milestones={routineData.datedMilestones ?? []}
+          categories={routineData.categories}
+          onSave={saveDatedMilestone}
+          onDelete={deleteDatedMilestone}
+        />
+      )}
+
+      {(view === 'workouts' || view === 'studies') && (
+        <PlansSection
+          key={view}
+          area={view}
           plans={routineData.trainingAndStudyPlans}
-          performanceGoals={routineData.performanceGoals}
-          roadmap={routineData.roadmap}
           onTogglePlanItem={togglePlanItem}
-          onUpdatePerformanceGoal={updatePerformanceGoal}
-          onToggleRoadmapMilestone={toggleRoadmapMilestone}
         />
       )}
     </PageContainer>

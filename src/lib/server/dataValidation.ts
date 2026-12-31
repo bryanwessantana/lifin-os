@@ -8,8 +8,10 @@ import type {
 } from '@/types/finance';
 import {
   DAYS_OF_WEEK,
+  MILESTONE_STATUSES,
   type DayOfWeek,
   type GoalStatus,
+  type MilestoneStatus,
   type PerformanceArea,
 } from '@/types/routine';
 
@@ -207,6 +209,7 @@ export interface TransactionPatchInput {
     status: TransactionStatus;
     isPlanned: boolean;
     isFixed: boolean;
+    fixedBillKey: string | null;
     goalId: string | null;
     goalMovementId: string | null;
     notes: string | null;
@@ -265,6 +268,15 @@ export function validateTransactionPatch(body: unknown): ValidationResult<Transa
   }
   if (body.isPlanned !== undefined) updates.isPlanned = Boolean(body.isPlanned);
   if (body.isFixed !== undefined) updates.isFixed = Boolean(body.isFixed);
+  if (body.fixedBillKey !== undefined) {
+    if (body.fixedBillKey === null || body.fixedBillKey === '') {
+      updates.fixedBillKey = null;
+    } else if (typeof body.fixedBillKey === 'string' && body.fixedBillKey.length <= 80) {
+      updates.fixedBillKey = body.fixedBillKey;
+    } else {
+      return { ok: false, error: 'Campo "fixedBillKey" inválido.' };
+    }
+  }
   if (body.goalId !== undefined) {
     if (body.goalId === null || body.goalId === '') {
       updates.goalId = null;
@@ -292,6 +304,65 @@ export function validateTransactionPatch(body: unknown): ValidationResult<Transa
   }
 
   return { ok: true, data: { id: id.data, updates } };
+}
+
+export interface TransactionSeriesInput {
+  creates: TransactionCreateInput[];
+  updates: TransactionPatchInput[];
+  deletes: string[];
+}
+
+const MAX_SERIES_ITEMS = 240;
+
+/** Alterações em lote nas ocorrências futuras (pendentes) de uma Conta Fixa. */
+export function validateTransactionSeries(
+  body: unknown,
+): ValidationResult<TransactionSeriesInput> {
+  if (!isObj(body)) return { ok: false, error: 'Payload inválido.' };
+  const { creates = [], updates = [], deletes = [] } = body;
+  if (!Array.isArray(creates) || !Array.isArray(updates) || !Array.isArray(deletes)) {
+    return { ok: false, error: 'Campos "creates", "updates" e "deletes" devem ser listas.' };
+  }
+  const total = creates.length + updates.length + deletes.length;
+  if (total === 0) return { ok: false, error: 'Nenhuma alteração para aplicar.' };
+  if (total > MAX_SERIES_ITEMS) return { ok: false, error: 'Alterações demais em uma requisição.' };
+
+  const data: TransactionSeriesInput = { creates: [], updates: [], deletes: [] };
+  for (const raw of creates) {
+    const v = validateTransactionCreate(raw);
+    if (!v.ok) return v;
+    if (
+      v.data.kind !== 'EXPENSE' ||
+      v.data.status !== 'PENDENTE' ||
+      !v.data.isFixed ||
+      !v.data.fixedBillKey ||
+      v.data.goalId ||
+      v.data.goalMovementId
+    ) {
+      return { ok: false, error: 'Ocorrências projetadas devem ser contas fixas pendentes.' };
+    }
+    data.creates.push(v.data);
+  }
+  for (const raw of updates) {
+    const v = validateTransactionPatch(raw);
+    if (!v.ok) return v;
+    const u = v.data.updates;
+    if (
+      u.status !== undefined ||
+      u.paidDate !== undefined ||
+      u.goalId !== undefined ||
+      u.goalMovementId !== undefined
+    ) {
+      return { ok: false, error: 'Status e metas não podem ser alterados em lote.' };
+    }
+    data.updates.push(v.data);
+  }
+  for (const raw of deletes) {
+    const v = parseUuid(raw);
+    if (!v.ok) return v;
+    data.deletes.push(v.data);
+  }
+  return { ok: true, data };
 }
 
 /* --------------------------------- Goals -------------------------------- */
@@ -603,6 +674,7 @@ export function validateWeeklyTaskCreate(body: unknown): ValidationResult<Weekly
 export interface WeeklyTaskPatchInput {
   id: string;
   updates: Partial<{
+    weekStartDate: string;
     title: string;
     category: string;
     day: DayOfWeek | null;
@@ -621,6 +693,12 @@ export function validateWeeklyTaskPatch(body: unknown): ValidationResult<WeeklyT
   if (!id.ok) return id;
   const updates: WeeklyTaskPatchInput['updates'] = {};
 
+  if (body.weekStartDate !== undefined) {
+    if (typeof body.weekStartDate !== 'string' || !isValidIsoDate(body.weekStartDate)) {
+      return { ok: false, error: 'Campo "weekStartDate" deve ser YYYY-MM-DD.' };
+    }
+    updates.weekStartDate = body.weekStartDate;
+  }
   if (body.title !== undefined) {
     const v = parseNonEmptyString(body.title, 'title', 140);
     if (!v.ok) return v;
@@ -874,6 +952,88 @@ export function validateScheduleBlockPatch(
     return { ok: false, error: 'Nenhum campo para atualizar.' };
   }
   return { ok: true, data: { id: id.data, updates } };
+}
+
+/* --------------------------- Dated Milestones --------------------------- */
+
+export interface DatedMilestoneCreateInput {
+  id?: string;
+  startDate: string;
+  endDate: string;
+  title: string;
+  category: string;
+  notes: string | null;
+  /** Omitido: o banco aplica `pending` na criação e a edição preserva o valor atual. */
+  status?: MilestoneStatus;
+}
+
+export function isMilestoneStatus(value: unknown): value is MilestoneStatus {
+  return (MILESTONE_STATUSES as readonly unknown[]).includes(value);
+}
+
+export function validateDatedMilestoneCreate(
+  body: unknown,
+): ValidationResult<DatedMilestoneCreateInput> {
+  if (!isObj(body)) return { ok: false, error: 'Payload inválido.' };
+  if (body.id !== undefined && !isValidUuid(body.id)) {
+    return { ok: false, error: 'Campo "id" inválido.' };
+  }
+  const title = parseNonEmptyString(body.title, 'title', 120);
+  if (!title.ok) return title;
+  const category = parseNonEmptyString(body.category ?? 'PLANEJAMENTO', 'category', 40);
+  if (!category.ok) return category;
+  const { startDate } = body;
+  const endDate = body.endDate ?? startDate;
+  if (typeof startDate !== 'string' || !isValidIsoDate(startDate)) {
+    return { ok: false, error: 'Campo "startDate" deve ser uma data ISO (YYYY-MM-DD).' };
+  }
+  if (typeof endDate !== 'string' || !isValidIsoDate(endDate)) {
+    return { ok: false, error: 'Campo "endDate" deve ser uma data ISO (YYYY-MM-DD).' };
+  }
+  if (endDate < startDate) {
+    return { ok: false, error: 'A data final não pode ser anterior à inicial.' };
+  }
+  const { status } = body;
+  if (status !== undefined && !isMilestoneStatus(status)) {
+    return {
+      ok: false,
+      error: `Campo "status" deve ser um de: ${MILESTONE_STATUSES.join(', ')}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      id: body.id as string | undefined,
+      startDate,
+      endDate,
+      title: title.data,
+      category: category.data,
+      notes: typeof body.notes === 'string' ? body.notes.slice(0, 1000) : null,
+      status,
+    },
+  };
+}
+
+export interface DatedMilestonePatchInput {
+  id: string;
+  updates: Omit<DatedMilestoneCreateInput, 'id'>;
+}
+
+/** A edição envia o marco completo, o que permite validar o período em conjunto. */
+export function validateDatedMilestonePatch(
+  body: unknown,
+): ValidationResult<DatedMilestonePatchInput> {
+  if (!isObj(body)) return { ok: false, error: 'Payload inválido.' };
+  const id = parseUuid(body.id);
+  if (!id.ok) return id;
+  const parsed = validateDatedMilestoneCreate(body);
+  if (!parsed.ok) return parsed;
+  const { startDate, endDate, title, category, notes, status } = parsed.data;
+  return {
+    ok: true,
+    data: { id: id.data, updates: { startDate, endDate, title, category, notes, status } },
+  };
 }
 
 /* --------------------- Training Items & Study Items --------------------- */

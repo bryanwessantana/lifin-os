@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRightToLine, ListChecks, Minus, Palette, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowRightToLine, ListChecks, Minus, Palette, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -9,9 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
-import { calculateWeeklyTasksPercent } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
-import { formatPercent } from '@/lib/format';
 import { RoutineCategoriesManager } from './RoutineCategoriesManager';
 import {
   DAYS_OF_WEEK,
@@ -41,6 +39,7 @@ interface WeeklyTasksSectionProps {
     updates: { title: string; targetCount: number; priority: TaskPriority },
   ) => void;
   onDeleteTask: (id: string) => void;
+  onMoveToNextWeek: (id: string) => void;
   onRolloverUncompleted: () => void;
 }
 
@@ -58,6 +57,7 @@ export function WeeklyTasksSection({
   onUpdateCount,
   onEditTask,
   onDeleteTask,
+  onMoveToNextWeek,
   onRolloverUncompleted,
 }: WeeklyTasksSectionProps) {
   const { accountProfile, updateRoutineCategory, addRoutineCategory, deleteRoutineCategory } = useLifeOs();
@@ -78,7 +78,6 @@ export function WeeklyTasksSection({
   const [editTarget, setEditTarget] = useState('1');
   const [editPriority, setEditPriority] = useState<TaskPriority>('MEDIA');
 
-  const weeklyPercent = calculateWeeklyTasksPercent(tasks);
   const uncompletedCount = tasks.filter((t) => !t.isCompleted).length;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -121,14 +120,7 @@ export function WeeklyTasksSection({
     <Card>
       <CardHeader
         icon={<ListChecks />}
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {isEn ? 'Weekly Tasks' : 'Tarefas Semanais'}
-            <Badge tone="cyan" className="font-mono">
-              {formatPercent(weeklyPercent)}
-            </Badge>
-          </span>
-        }
+        title={isEn ? 'Weekly Tasks' : 'Tarefas Semanais'}
         description={
           isEn
             ? 'Weekly goals and deliverables with progress tracking.'
@@ -152,23 +144,6 @@ export function WeeklyTasksSection({
                   : 'Categorias'}
             </Button>
             <Button
-              variant="outline"
-              size="sm"
-              className="w-full sm:w-auto"
-              onClick={onRolloverUncompleted}
-              disabled={tasks.length === 0}
-              title={
-                isEn
-                  ? 'Move to next week keeping only uncompleted tasks'
-                  : 'Avança a semana mantendo apenas as tarefas não concluídas'
-              }
-              icon={<ArrowRightToLine className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />}
-            >
-              {isEn
-                ? `Move ${uncompletedCount} to next week`
-                : `Mover ${uncompletedCount} para próxima semana`}
-            </Button>
-            <Button
               variant={isFormOpen ? 'outline' : 'primary'}
               size="sm"
               className="w-full sm:w-auto"
@@ -190,6 +165,7 @@ export function WeeklyTasksSection({
       <CardContent className="space-y-4">
         {isCatsOpen && (
           <RoutineCategoriesManager
+            scope="weekly"
             categories={categories}
             onUpdateCategory={updateRoutineCategory}
             onAddCategory={addRoutineCategory}
@@ -409,7 +385,7 @@ export function WeeklyTasksSection({
                         aria-label="Diminuir progresso"
                         icon={<Minus className="h-3.5 w-3.5" />}
                       />
-                      <span className="min-w-[3rem] text-center font-mono text-xs text-[var(--text-primary)] tabular-nums">
+                      <span className="min-w-[2.25rem] text-center sm:min-w-[3rem] font-mono text-xs text-[var(--text-primary)] tabular-nums">
                         {task.completedCount}/{task.targetCount}
                       </span>
                       <Button
@@ -420,7 +396,7 @@ export function WeeklyTasksSection({
                         aria-label="Aumentar progresso"
                         icon={<Plus className="h-3.5 w-3.5" />}
                       />
-                      <span className="w-11 text-right font-mono text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
+                      <span className="hidden w-11 text-right font-mono text-xs font-semibold text-[var(--text-secondary)] tabular-nums sm:inline">
                         {pct}%
                       </span>
                     </div>
@@ -437,6 +413,20 @@ export function WeeklyTasksSection({
                       </div>
                     ) : (
                       <div className="flex items-center gap-1">
+                        {!task.isCompleted && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => onMoveToNextWeek(task.id)}
+                            aria-label={
+                              isEn
+                                ? `Move ${task.title} to next week`
+                                : `Mover ${task.title} para a próxima semana`
+                            }
+                            title={isEn ? 'Move to next week' : 'Mover para a próxima semana'}
+                            icon={<ArrowRightToLine className="h-3.5 w-3.5" />}
+                          />
+                        )}
                         <Button
                           variant="ghost"
                           size="icon-sm"
@@ -460,6 +450,29 @@ export function WeeklyTasksSection({
                 </div>
               );
             })}
+
+            {uncompletedCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2">
+                <span className="text-xs text-[var(--text-muted)]">
+                  {isEn
+                    ? `${uncompletedCount} open ${uncompletedCount === 1 ? 'task' : 'tasks'}`
+                    : `${uncompletedCount} ${uncompletedCount === 1 ? 'tarefa em aberto' : 'tarefas em aberto'}`}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={onRolloverUncompleted}
+                  title={
+                    isEn
+                      ? 'Opens next week with every open task. Completed tasks stay in this week.'
+                      : 'Abre a próxima semana com todas as tarefas em aberto. As concluídas ficam nesta.'
+                  }
+                >
+                  {isEn ? 'Start next week with them' : 'Abrir próxima semana com elas'}
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

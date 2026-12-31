@@ -8,7 +8,9 @@ export interface WorkspaceCopy {
   routineTabs: {
     focus: string;
     schedule: string;
-    plans: string;
+    milestones: string;
+    workouts: string;
+    studies: string;
   };
   performancePanelTitle: string;
   consolidatedGoalsTitle: string;
@@ -21,12 +23,14 @@ const PERSONAL_COPY_PT: WorkspaceCopy = {
   routineTabs: {
     focus: 'Foco Semanal',
     schedule: 'Grade Horária',
-    plans: 'Treinos & Estudos',
+    milestones: 'Marcos & Prazos',
+    workouts: 'Treinos',
+    studies: 'Estudos',
   },
   performancePanelTitle: 'Evolução & ritmo rumo às metas',
   consolidatedGoalsTitle: 'Metas Financeiras: Alcançado vs. Faltante / Superado',
   consolidatedGoalsDescription:
-    'Consolidado de metas acumuladas e da meta de sobra do mês selecionado.',
+    'Progresso das metas que você criou e, se definida, da meta de sobra do mês.',
 };
 
 const PERSONAL_COPY_EN: WorkspaceCopy = {
@@ -35,12 +39,14 @@ const PERSONAL_COPY_EN: WorkspaceCopy = {
   routineTabs: {
     focus: 'Weekly Focus',
     schedule: 'Schedule Grid',
-    plans: 'Training & Study',
+    milestones: 'Milestones & Deadlines',
+    workouts: 'Workouts',
+    studies: 'Studies',
   },
   performancePanelTitle: 'Progress & pace toward goals',
   consolidatedGoalsTitle: 'Financial Goals: Achieved vs. Remaining / Exceeded',
   consolidatedGoalsDescription:
-    'Consolidated accumulated goals and monthly net-savings target for the selected period.',
+    'Progress of the goals you created and, if set, of the monthly surplus goal.',
 };
 
 const BUSINESS_COPY_PT: WorkspaceCopy = {
@@ -58,7 +64,9 @@ const BUSINESS_COPY_PT: WorkspaceCopy = {
   routineTabs: {
     focus: 'Prioridades da Equipe',
     schedule: 'Agenda & Reuniões',
-    plans: 'Capacitação & OKRs',
+    milestones: 'Marcos & Prazos',
+    workouts: 'Treinos',
+    studies: 'Estudos',
   },
   performancePanelTitle: 'Indicadores da Equipe & Ritmo de OKRs',
   consolidatedGoalsTitle: 'Metas & OKRs Financeiros: Alcançado vs. Alvo',
@@ -81,7 +89,9 @@ const BUSINESS_COPY_EN: WorkspaceCopy = {
   routineTabs: {
     focus: 'Team Priorities',
     schedule: 'Calendar & Meetings',
-    plans: 'Training & OKRs',
+    milestones: 'Milestones & Deadlines',
+    workouts: 'Workouts',
+    studies: 'Studies',
   },
   performancePanelTitle: 'Team Metrics & OKR Pace',
   consolidatedGoalsTitle: 'Financial Goals & OKRs: Achieved vs. Target',
