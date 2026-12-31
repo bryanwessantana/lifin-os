@@ -85,6 +85,24 @@ export function buildPaymentMethodOptions(
   return [...defaults, ...customs];
 }
 
+/** Valor do select para formas personalizadas que não estão (mais) nas preferências. */
+export const CURRENT_PAYMENT_VALUE = 'current';
+
+/** Valor inicial do select de pagamento ao editar um lançamento existente. */
+export function getPaymentMethodSelectValue(
+  paymentMethod: PaymentMethod,
+  notes: string | null | undefined,
+  customMethods: CustomPaymentMethod[] = [],
+): string {
+  const customName = extractCustomPaymentName(notes);
+  if (!customName) return `std:${paymentMethod}`;
+  const saved = customMethods.find(
+    (c) =>
+      c.category === paymentMethod && c.name.trim().toLowerCase() === customName.toLowerCase(),
+  );
+  return saved ? `custom:${saved.id}` : CURRENT_PAYMENT_VALUE;
+}
+
 export function resolvePaymentMethodSelection(
   selectedValue: string,
   customMethods: CustomPaymentMethod[] = [],
