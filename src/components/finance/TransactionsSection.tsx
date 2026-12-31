@@ -13,7 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { Fragment, useCallback, useState } from 'react';
+import { Fragment, useCallback, useState, type ReactNode } from 'react';
 import { ImportDataModal } from './ImportDataModal';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
@@ -211,9 +211,42 @@ const PLANNING_TONES: Record<PlanningValue, BadgeTone> = {
   STANDBY: 'violet',
 };
 
-function PlanningBadge({ row, isEn }: { row: UnifiedRow; isEn: boolean }) {
-  const value = getPlanningValue(row);
+function PlanningBadge({ value, isEn }: { value: PlanningValue; isEn: boolean }) {
   return <Badge tone={PLANNING_TONES[value]}>{getPlanningLabel(value, isEn)}</Badge>;
+}
+
+/** Badge de nome livre: corta com reticências em vez de alargar a linha ou a tabela. */
+function NameBadge({ name, tone }: { name: string; tone: BadgeTone }) {
+  return (
+    <Badge tone={tone} className="max-w-[130px]" title={name}>
+      <span className="truncate">{name}</span>
+    </Badge>
+  );
+}
+
+function DueBadge({ row, todayIso }: { row: UnifiedRow; todayIso: string }) {
+  if (row.kind !== 'EXPENSE' || row.status === 'PAGO') return null;
+  const due = formatDueBadgeText(row.date, todayIso, 3);
+  if (due.status === 'ON_TRACK') return null;
+  const isOverdue = due.status === 'OVERDUE';
+  return (
+    <Badge tone={isOverdue ? 'rose' : 'amber'}>
+      {isOverdue ? <AlertTriangle aria-hidden="true" /> : <Clock aria-hidden="true" />}
+      {due.label}
+    </Badge>
+  );
+}
+
+/** Controle secundário da edição inline, com label discreto ao lado. */
+function EditField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
+        {label}
+      </span>
+      {children}
+    </div>
+  );
 }
 
 interface UnifiedRow {
@@ -286,6 +319,7 @@ export function TransactionsSection({
 
   // Edição inline
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  const headPad = editingKey ? 'px-2!' : undefined;
   const [editAmount, setEditAmount] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editPlanning, setEditPlanning] = useState<PlanningValue>('PLANEJADO');
@@ -1135,29 +1169,9 @@ export function TransactionsSection({
                         <p className="truncate text-sm font-medium text-[var(--text-primary)]">
                           {row.description}
                         </p>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        <p className="mt-0.5 break-words text-xs text-[var(--text-muted)]">
                           {row.category} · {formatPaymentMethodDisplay(row.paymentMethod, row.notes)} · {formatDateBR(row.date)}
                         </p>
-                        {row.kind === 'EXPENSE' &&
-                          !isPaid &&
-                          isHydrated &&
-                          (() => {
-                            const due = formatDueBadgeText(row.date, todayIso, 3);
-                            if (due.status === 'ON_TRACK') return null;
-                            return (
-                              <Badge
-                                tone={due.status === 'OVERDUE' ? 'rose' : 'amber'}
-                                className="mt-1.5"
-                              >
-                                {due.status === 'OVERDUE' ? (
-                                  <AlertTriangle aria-hidden="true" />
-                                ) : (
-                                  <Clock aria-hidden="true" />
-                                )}
-                                {due.label}
-                              </Badge>
-                            );
-                          })()}
                       </div>
                       <span
                         className={cn(
@@ -1171,21 +1185,20 @@ export function TransactionsSection({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-2">
                         <button
                           type="button"
                           onClick={() => onToggleStatus(row.kind, row.id)}
-                          className="cursor-pointer rounded-full"
+                          className="inline-flex cursor-pointer rounded-full"
                         >
                           <Badge tone={isPaid ? 'emerald' : 'amber'}>
                             {isPaid ? 'Pago' : 'Pendente'}
                           </Badge>
                         </button>
-                        <PlanningBadge row={row} isEn={isEn} />
-                        {row.costCenter && (
-                          <Badge tone="violet">{row.costCenter}</Badge>
-                        )}
+                        <PlanningBadge value={getPlanningValue(row)} isEn={isEn} />
+                        {isHydrated && <DueBadge row={row} todayIso={todayIso} />}
+                        {row.costCenter && <NameBadge tone="violet" name={row.costCenter} />}
                       </div>
 
                       <Button
@@ -1203,18 +1216,18 @@ export function TransactionsSection({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block">
+            <div className="hidden @container md:block">
               <Table className="min-w-[820px]">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead>Status</TableHead>
-                    <TableHead>Descrição</TableHead>
-                    <TableHead>Categoria</TableHead>
-                    <TableHead>Pagamento</TableHead>
-                    <TableHead>Data</TableHead>
-                    <TableHead>Planejamento</TableHead>
-                    <TableHead className="text-right">Valor</TableHead>
-                    <TableHead className="text-right">Ações</TableHead>
+                    <TableHead className={headPad}>Status</TableHead>
+                    <TableHead className={headPad}>Descrição</TableHead>
+                    <TableHead className={headPad}>Categoria</TableHead>
+                    <TableHead className={headPad}>Pagamento</TableHead>
+                    <TableHead className={headPad}>Data</TableHead>
+                    <TableHead className={headPad}>Planejamento</TableHead>
+                    <TableHead className={cn(headPad, 'text-right')}>Valor</TableHead>
+                    <TableHead className={cn(headPad, 'text-right')}>Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1223,23 +1236,22 @@ export function TransactionsSection({
                     const isEditing = editingKey === rowKey;
                     const isPaid = row.status === 'PAGO';
                     const isIncome = row.kind === 'INCOME';
-
-                    const hasEditDetails =
-                      isEditing && (row.kind === 'EXPENSE' || isBusinessWorkspace);
+                    // Menos respiro lateral em todas as linhas durante a edição, para os campos caberem sem rolagem
+                    const cellPad = cn(rowPad, editingKey && 'px-2!');
 
                     return (
                       <Fragment key={rowKey}>
                       <TableRow
                         className={cn(
                           density === 'compact' ? 'text-xs' : 'text-sm',
-                          hasEditDetails && 'border-b-0',
+                          isEditing && 'border-b-0',
                         )}
                       >
-                        <TableCell className={rowPad}>
+                        <TableCell className={cellPad}>
                           <button
                             type="button"
                             onClick={() => onToggleStatus(row.kind, row.id)}
-                            className="cursor-pointer rounded-full"
+                            className="inline-flex cursor-pointer rounded-full"
                             title="Alternar status Pago / Pendente"
                           >
                             <Badge tone={isPaid ? 'emerald' : 'amber'}>
@@ -1254,7 +1266,7 @@ export function TransactionsSection({
                           </button>
                         </TableCell>
 
-                        <TableCell className={rowPad}>
+                        <TableCell className={cellPad}>
                           <div className="flex items-center gap-2.5">
                             <span
                               className={cn(
@@ -1279,37 +1291,17 @@ export function TransactionsSection({
                                   value={editDescription}
                                   onChange={(e) => setEditDescription(e.target.value)}
                                   aria-label="Descrição do lançamento"
-                                  className="min-w-[150px]"
+                                  className="min-w-[130px]"
                                 />
                               ) : (
                                 <>
                                   <div className="font-medium text-[var(--text-primary)]">
                                     {row.description}
                                   </div>
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <div className="mt-1.5 flex max-w-xs flex-wrap items-center gap-1.5 empty:hidden">
                                     {row.isFixed && <Badge tone="cyan">Conta Fixa</Badge>}
-                                    {row.costCenter && (
-                                      <Badge tone="violet">{row.costCenter}</Badge>
-                                    )}
-                                    {row.kind === 'EXPENSE' &&
-                                      !isPaid &&
-                                      isHydrated &&
-                                      (() => {
-                                        const due = formatDueBadgeText(row.date, todayIso, 3);
-                                        if (due.status === 'ON_TRACK') return null;
-                                        return (
-                                          <Badge
-                                            tone={due.status === 'OVERDUE' ? 'rose' : 'amber'}
-                                          >
-                                            {due.status === 'OVERDUE' ? (
-                                              <AlertTriangle aria-hidden="true" />
-                                            ) : (
-                                              <Clock aria-hidden="true" />
-                                            )}
-                                            {due.label}
-                                          </Badge>
-                                        );
-                                      })()}
+                                    {row.costCenter && <NameBadge tone="violet" name={row.costCenter} />}
+                                    {isHydrated && <DueBadge row={row} todayIso={todayIso} />}
                                   </div>
                                 </>
                               )}
@@ -1317,72 +1309,44 @@ export function TransactionsSection({
                           </div>
                         </TableCell>
 
-                        <TableCell className={cn(rowPad, 'text-xs text-[var(--text-secondary)]')}>
+                        <TableCell className={cn(cellPad, 'text-xs text-[var(--text-secondary)]')}>
                           {isEditing ? (
-                            <div className="space-y-1.5">
-                              <Select
-                                selectSize="sm"
-                                value={editCategory}
-                                onChange={(e) => setEditCategory(e.target.value)}
-                                aria-label="Categoria do lançamento"
-                              >
-                                {(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map(
-                                  (cat) => (
-                                    <option key={cat} value={cat}>
-                                      {cat}
-                                    </option>
-                                  ),
-                                )}
-                                {(performancePrefs.customCategories ?? [])
-                                  .filter((c) => c.kind === row.kind)
-                                  .map((cat) => (
-                                    <option key={cat.id} value={cat.name}>
-                                      {cat.name}
-                                    </option>
-                                  ))}
-                                {!(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(
-                                  editCategory,
-                                ) &&
-                                  !(performancePrefs.customCategories ?? []).some(
-                                    (c) => c.kind === row.kind && c.name === editCategory,
-                                  ) && (
-                                    <option value={editCategory}>{editCategory}</option>
-                                  )}
-                              </Select>
-                              {editCategory === 'Outros' && (
-                                <Input
-                                  inputSize="sm"
-                                  type="text"
-                                  maxLength={48}
-                                  value={editCustomCategory}
-                                  onChange={(e) => setEditCustomCategory(e.target.value)}
-                                  placeholder="Especificar categoria…"
-                                  aria-label="Especificar outra categoria"
-                                />
+                            <Select
+                              selectSize="sm"
+                              value={editCategory}
+                              onChange={(e) => setEditCategory(e.target.value)}
+                              aria-label="Categoria do lançamento"
+                              className="min-w-[156px]"
+                            >
+                              {(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map(
+                                (cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ),
                               )}
-                              {row.kind === 'EXPENSE' &&
-                                (editCategory === 'Reserva / Metas' || row.goalId) && (
-                                  <Select
-                                    selectSize="sm"
-                                    value={editGoalId}
-                                    onChange={(e) => setEditGoalId(e.target.value)}
-                                    aria-label="Meta vinculada"
-                                  >
-                                    <option value="">Sem vínculo a meta</option>
-                                    {financeData.goals.map((g) => (
-                                      <option key={g.id} value={g.id}>
-                                        {g.name}
-                                      </option>
-                                    ))}
-                                  </Select>
+                              {(performancePrefs.customCategories ?? [])
+                                .filter((c) => c.kind === row.kind)
+                                .map((cat) => (
+                                  <option key={cat.id} value={cat.name}>
+                                    {cat.name}
+                                  </option>
+                                ))}
+                              {!(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(
+                                editCategory,
+                              ) &&
+                                !(performancePrefs.customCategories ?? []).some(
+                                  (c) => c.kind === row.kind && c.name === editCategory,
+                                ) && (
+                                  <option value={editCategory}>{editCategory}</option>
                                 )}
-                            </div>
+                            </Select>
                           ) : (
                             <span>{row.category}</span>
                           )}
                         </TableCell>
 
-                        <TableCell className={rowPad}>
+                        <TableCell className={cellPad}>
                           {isEditing ? (
                             <Select
                               selectSize="sm"
@@ -1407,15 +1371,16 @@ export function TransactionsSection({
                               />
                             </Select>
                           ) : (
-                            <Badge tone="neutral">
-                              {formatPaymentMethodDisplay(row.paymentMethod, row.notes)}
-                            </Badge>
+                            <NameBadge
+                              tone="neutral"
+                              name={formatPaymentMethodDisplay(row.paymentMethod, row.notes)}
+                            />
                           )}
                         </TableCell>
 
                         <TableCell
                           className={cn(
-                            rowPad,
+                            cellPad,
                             'font-mono text-xs text-[var(--text-muted)] whitespace-nowrap',
                           )}
                         >
@@ -1432,24 +1397,17 @@ export function TransactionsSection({
                           )}
                         </TableCell>
 
-                        <TableCell className={rowPad}>
-                          {isEditing ? (
-                            <Select
-                              selectSize="sm"
-                              value={editPlanning}
-                              onChange={(e) => setEditPlanning(e.target.value as PlanningValue)}
-                              aria-label="Planejamento do lançamento"
-                            >
-                              <PlanningOptions isEn={isEn} withForecast={!isPaid} />
-                            </Select>
-                          ) : (
-                            <PlanningBadge row={row} isEn={isEn} />
-                          )}
+                        <TableCell className={cellPad}>
+                          {/* Na edição, o seletor fica na barra abaixo e a badge mostra a escolha */}
+                          <PlanningBadge
+                            value={isEditing ? editPlanning : getPlanningValue(row)}
+                            isEn={isEn}
+                          />
                         </TableCell>
 
                         <TableCell
                           className={cn(
-                            rowPad,
+                            cellPad,
                             'text-right font-mono font-semibold whitespace-nowrap',
                           )}
                         >
@@ -1462,7 +1420,7 @@ export function TransactionsSection({
                               value={editAmount}
                               onChange={(e) => setEditAmount(e.target.value)}
                               aria-label="Valor do lançamento"
-                              className="ml-auto w-28 text-right font-mono"
+                              className="ml-auto w-24 text-right font-mono"
                             />
                           ) : (
                             <span
@@ -1477,7 +1435,14 @@ export function TransactionsSection({
                           )}
                         </TableCell>
 
-                        <TableCell className={cn(rowPad, 'text-right')}>
+                        <TableCell
+                          className={cn(
+                            cellPad,
+                            'text-right',
+                            // Salvar e cancelar seguem à vista quando a tabela rola de lado
+                            isEditing && 'sticky right-0 z-10 bg-[var(--bg-surface)]',
+                          )}
+                        >
                           {isEditing ? (
                             <div className="inline-flex items-center gap-1">
                               <Button
@@ -1520,27 +1485,71 @@ export function TransactionsSection({
                           )}
                         </TableCell>
                       </TableRow>
-                      {hasEditDetails && (
+                      {isEditing && (
                         <TableRow className="hover:bg-transparent">
                           <TableCell colSpan={8} className="pb-3 pt-0">
-                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
-                              {row.kind === 'EXPENSE' && (
-                                <div className="flex items-center gap-2 text-xs">
-                                  <Switch
-                                    checked={editIsFixed}
-                                    onCheckedChange={setEditIsFixed}
-                                    label={isEn ? 'Fixed bill' : 'Conta Fixa'}
+                            <div
+                              role="group"
+                              aria-label={isEn ? 'More details' : 'Mais detalhes do lançamento'}
+                              // Largura da área visível: a barra não some quando a tabela rola de lado
+                              className="sticky left-[var(--space-cell-x)] flex w-[calc(100cqw-2*var(--space-cell-x))] flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2"
+                            >
+                              {editCategory === 'Outros' && (
+                                <EditField label={isEn ? 'Specify' : 'Especificar'}>
+                                  <Input
+                                    inputSize="sm"
+                                    type="text"
+                                    maxLength={48}
+                                    value={editCustomCategory}
+                                    onChange={(e) => setEditCustomCategory(e.target.value)}
+                                    placeholder={isEn ? 'Category name' : 'Nome da categoria'}
+                                    aria-label={
+                                      isEn ? 'Specify other category' : 'Especificar outra categoria'
+                                    }
+                                    className="w-44"
                                   />
-                                  <span className="font-medium text-[var(--text-secondary)]">
-                                    {isEn ? 'Fixed bill' : 'Conta Fixa'}
-                                  </span>
-                                  {editIsFixed && !row.isFixed && (
-                                    <span className="text-[var(--text-muted)]">{fixedHint}</span>
-                                  )}
-                                </div>
+                                </EditField>
                               )}
+                              {row.kind === 'EXPENSE' &&
+                                (editCategory === 'Reserva / Metas' || row.goalId) && (
+                                  <EditField label={isEn ? 'Goal' : 'Meta'}>
+                                    <div className="w-48">
+                                      <Select
+                                        selectSize="sm"
+                                        value={editGoalId}
+                                        onChange={(e) => setEditGoalId(e.target.value)}
+                                        aria-label={isEn ? 'Linked goal' : 'Meta vinculada'}
+                                      >
+                                        <option value="">
+                                          {isEn ? 'No linked goal' : 'Sem vínculo a meta'}
+                                        </option>
+                                        {financeData.goals.map((g) => (
+                                          <option key={g.id} value={g.id}>
+                                            {g.name}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                    </div>
+                                  </EditField>
+                                )}
+                              <EditField label={isEn ? 'Planning' : 'Planejamento'}>
+                                <div className="w-40">
+                                  <Select
+                                    selectSize="sm"
+                                    value={editPlanning}
+                                    onChange={(e) =>
+                                      setEditPlanning(e.target.value as PlanningValue)
+                                    }
+                                    aria-label={
+                                      isEn ? 'Entry planning' : 'Planejamento do lançamento'
+                                    }
+                                  >
+                                    <PlanningOptions isEn={isEn} withForecast={!isPaid} />
+                                  </Select>
+                                </div>
+                              </EditField>
                               {isBusinessWorkspace && (
-                                <div className="w-64">
+                                <EditField label={isEn ? 'Cost center' : 'Centro de custo'}>
                                   <Input
                                     inputSize="sm"
                                     type="text"
@@ -1548,10 +1557,28 @@ export function TransactionsSection({
                                     maxLength={60}
                                     value={editCostCenter}
                                     onChange={(e) => setEditCostCenter(e.target.value)}
-                                    placeholder="Projeto / Centro de Custo…"
-                                    aria-label="Projeto ou centro de custo"
+                                    placeholder={isEn ? 'Project or area' : 'Projeto ou área'}
+                                    aria-label={
+                                      isEn ? 'Project or cost center' : 'Projeto ou centro de custo'
+                                    }
+                                    className="w-44"
                                   />
-                                </div>
+                                </EditField>
+                              )}
+                              {row.kind === 'EXPENSE' && (
+                                <EditField label={isEn ? 'Fixed bill' : 'Conta Fixa'}>
+                                  <Switch
+                                    size="sm"
+                                    checked={editIsFixed}
+                                    onCheckedChange={setEditIsFixed}
+                                    label={isEn ? 'Fixed bill' : 'Conta Fixa'}
+                                  />
+                                  {editIsFixed && !row.isFixed && (
+                                    <span className="text-[11px] text-[var(--text-muted)]">
+                                      {fixedHint}
+                                    </span>
+                                  )}
+                                </EditField>
                               )}
                             </div>
                           </TableCell>
