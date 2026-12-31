@@ -205,13 +205,18 @@ export interface RoutineWeekSnapshot {
   dailyPercent: number;
   combinedIndex: number;
   updatedAt: string;
+  /** Semana ainda não aberta, que só guarda tarefas movidas para ela. */
+  tasksOnly?: boolean;
 }
 
 export interface RoutineWeekData {
   weekLabel: string;
   scheduleStartTime?: TimeSlot;
   scheduleEndTime?: TimeSlot;
+  /** Categorias das tarefas semanais, da grade horária e dos marcos. */
   categories: Record<string, RoutineCategoryConfig>;
+  /** Categorias dos hábitos diários. Ausente enquanto forem iguais a `categories`. */
+  dailyCategories?: Record<string, RoutineCategoryConfig>;
   blocks: ScheduleBlock[];
   /** Ausente em dados locais e backups anteriores aos marcos datados. */
   datedMilestones?: DatedMilestone[];

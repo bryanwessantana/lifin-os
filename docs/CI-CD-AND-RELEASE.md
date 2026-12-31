@@ -63,7 +63,7 @@ Antes de promover `dev` → `preview` ou `preview` → `main`:
   - [ ] `/login`: fluxo OAuth real (Google / Microsoft 365), callback sem erro de `state`/PKCE e redirecionamento para `/home`.
   - [ ] `/home`: hidratação do Neon sem flash de `R$ 0,00`, `MonthSelector` e `CommandPalette` (inclusive com teclado mobile aberto).
   - [ ] `/finances` e `/goals`: lançamentos, filtros mobile, centros de custo (Business), metas com CDB/% CDI e importação `.xlsx` via Web Worker.
-  - [ ] `/routine`, `/routine/schedule`, `/routine/plans` e `/performance`: tarefas, hábitos, grade horária, Roadmap Visual e evolução `Q1–Q4`.
+  - [ ] `/routine`, `/routine/schedule`, `/routine/workouts`, `/routine/studies` e `/performance`: tarefas, hábitos, grade horária, Roadmap Visual e evolução `Q1–Q4`.
   - [ ] `/assistant`: chat com contexto real do Neon, gravação de voz (Whisper), comportamento de `supportsVision` para imagens e prévia → confirmação → Desfazer.
   - [ ] `/settings/*`: troca/remoção persistente de foto de perfil, troca de idioma (`PT-BR`/`EN`), importação `.ofx`/`.csv` (`/settings/banks`), gestão de equipe (`/settings/team`), integrações Google/Microsoft com renovação em lote (`/settings/integrations`), IA BYOK (`/settings/ai`), checkout/código Beta (`/settings/plan`) e fluxo de exclusão permanente (`DELETE /api/account`).
 - [ ] Verificar cabeçalhos HTTP de segurança em ambiente publicado (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) e instalação PWA (iOS/Android).

@@ -13,6 +13,7 @@ import {
 } from '@/lib/calculations';
 import { getMonthRecord } from '@/lib/months';
 import { ConsolidatedGoalsTable } from './ConsolidatedGoalsTable';
+import { PerformanceGoalsSection } from './PerformanceGoalsSection';
 import { RoutineAdherenceCard } from './RoutineAdherenceCard';
 
 export function PerformanceDashboard() {
@@ -88,6 +89,8 @@ export function PerformanceDashboard() {
           updatePerformancePrefs({ monthlySavingsTarget: val })
         }
       />
+
+      <PerformanceGoalsSection />
 
       {/* Roadmap Visual Interativo */}
       <Card>

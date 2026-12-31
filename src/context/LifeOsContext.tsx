@@ -34,7 +34,14 @@ import {
   syncApiRequest,
 } from '@/lib/client/neonSync';
 import { syncGoalsWithExpense } from '@/lib/goalSync';
-import { switchRoutineWeek, upsertWeekSnapshot } from '@/lib/routineHistory';
+import {
+  getDailyCategories,
+  packRoutineCategories,
+  updateCategoriesInScope,
+  type RoutineCategoryMap,
+  type RoutineCategoryScope,
+} from '@/lib/routineCategories';
+import { moveWeeklyTaskToWeek, switchRoutineWeek, upsertWeekSnapshot } from '@/lib/routineHistory';
 import {
   DEFAULT_TIMEZONE,
   ensureMonthRecord,
@@ -322,7 +329,10 @@ interface LifeOsContextValue {
     updates: { title: string; targetCount: number; priority: TaskPriority },
   ) => void;
   deleteWeeklyTask: (id: string) => void;
+  /** Abre a próxima semana levando todas as tarefas em aberto. */
   rolloverWeeklyTasks: () => void;
+  /** Move uma única tarefa para a próxima semana, sem sair da atual. */
+  moveWeeklyTaskToNextWeek: (id: string) => void;
   toggleHabitDay: (habitId: string, day: DayOfWeek) => void;
   addHabit: (payload: {
     title: string;
@@ -337,9 +347,13 @@ interface LifeOsContextValue {
   updateRoutineCategory: (
     id: RoutineCategoryId,
     updates: { label: string; color: string },
+    scope?: RoutineCategoryScope,
   ) => void;
-  addRoutineCategory: (payload: { label: string; color: string }) => RoutineCategoryId | null;
-  deleteRoutineCategory: (id: RoutineCategoryId) => void;
+  addRoutineCategory: (
+    payload: { label: string; color: string },
+    scope?: RoutineCategoryScope,
+  ) => RoutineCategoryId | null;
+  deleteRoutineCategory: (id: RoutineCategoryId, scope?: RoutineCategoryScope) => void;
   togglePlanItem: (planId: string, itemId: string) => void;
   addTrainingStudyPlan: (payload: {
     title: string;
@@ -2099,22 +2113,72 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   };
 
   const rolloverWeeklyTasks = () => {
+    const label = 'Avançar semana';
     const nextStart = addDaysIso(weekStartDate, 7);
-    pushUndo('Avançar semana (rollover)');
-    setRoutineData((prev) => {
-      const next = switchRoutineWeek(prev, weekStartDate, nextStart, {
-        rollover: true,
-      });
-      reportWrite(saveRoutineData(next, activeNamespace));
-      return next;
-    });
-    setWeekStartDateState(nextStart);
-    reportWrite(
-      saveUiDates(
-        { selectedMonthKey, weekStartDate: nextStart },
-        activeNamespace,
-      ),
+    const prevSnapshot = routineData;
+    const prevStart = weekStartDate;
+    const knownIds = new Set(
+      (routineData.weekHistory?.[nextStart]?.weeklyTasks ?? []).map((t) => t.id),
     );
+    // No Neon cada linha pertence a uma semana: as tarefas levadas são cópias com id próprio
+    const next = switchRoutineWeek(routineData, weekStartDate, nextStart, {
+      rollover: true,
+      makeTaskId: isCloudSession ? makeCloudUuid : undefined,
+    });
+
+    pushUndo(label);
+    setLastActionNotice(`${label} ${isCloudSession ? 'salvo no Neon.' : 'salvo localmente.'}`);
+    setRoutineData(next);
+    setWeekStartDateState(nextStart);
+
+    if (isCloudSession) {
+      const carried = next.weeklyTasks.filter((t) => !knownIds.has(t.id));
+      if (carried.length === 0) return;
+      persistCloud(
+        label,
+        async () => {
+          for (const task of carried) {
+            await syncApiRequest('/api/data/weekly-tasks', 'POST', {
+              id: task.id,
+              weekStartDate: nextStart,
+              title: task.title,
+              category: task.category,
+              day: task.day ?? null,
+              targetCount: task.targetCount,
+              completedCount: task.completedCount,
+              progressPercent: task.progressPercent,
+              isCompleted: task.isCompleted,
+              priority: task.priority,
+              notes: task.notes,
+            });
+          }
+        },
+        () => {
+          setRoutineData(prevSnapshot);
+          setWeekStartDateState(prevStart);
+        },
+      );
+      return;
+    }
+
+    reportWrite(saveRoutineData(next, activeNamespace));
+    reportWrite(saveUiDates({ selectedMonthKey, weekStartDate: nextStart }, activeNamespace));
+  };
+
+  const moveWeeklyTaskToNextWeek = (id: string) => {
+    const label = 'Mover tarefa para a próxima semana';
+    const nextStart = addDaysIso(weekStartDate, 7);
+    const prevSnapshot = routineData;
+    mutateRoutine(label, (prev) => moveWeeklyTaskToWeek(prev, id, nextStart));
+
+    if (isCloudSession && isUuidString(id)) {
+      persistCloud(
+        label,
+        () =>
+          syncApiRequest('/api/data/weekly-tasks', 'PATCH', { id, weekStartDate: nextStart }),
+        () => setRoutineData(prevSnapshot),
+      );
+    }
   };
 
   const toggleHabitDay = (habitId: string, day: DayOfWeek) => {
@@ -2325,43 +2389,44 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const updateRoutineCategory = (
-    id: RoutineCategoryId,
-    updates: { label: string; color: string },
+  const mutateRoutineCategories = (
+    label: string,
+    scope: RoutineCategoryScope,
+    update: (current: RoutineCategoryMap) => RoutineCategoryMap,
   ) => {
     const prevSnapshot = routineData;
-    const nextCategories = {
-      ...routineData.categories,
-      [id]: {
-        ...routineData.categories[id],
-        label: updates.label,
-        color: updates.color,
-      },
-    };
-    mutateRoutine('Atualizar categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
-    }));
+    const next = updateCategoriesInScope(routineData, scope, update);
+    mutateRoutine(label, (prev) => ({ ...prev, ...next }));
 
     if (isCloudSession) {
       persistCloud(
-        'Atualizar categoria da rotina',
+        label,
         () =>
           syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
+            routineCategories: packRoutineCategories(next),
           }),
         () => setRoutineData(prevSnapshot),
       );
     }
   };
 
-  const addRoutineCategory = (payload: {
-    label: string;
-    color: string;
-  }): RoutineCategoryId | null => {
+  const updateRoutineCategory = (
+    id: RoutineCategoryId,
+    updates: { label: string; color: string },
+    scope: RoutineCategoryScope = 'weekly',
+  ) => {
+    mutateRoutineCategories('Atualizar categoria da rotina', scope, (current) => ({
+      ...current,
+      [id]: { ...current[id], label: updates.label, color: updates.color },
+    }));
+  };
+
+  const addRoutineCategory = (
+    payload: { label: string; color: string },
+    scope: RoutineCategoryScope = 'weekly',
+  ): RoutineCategoryId | null => {
     const trimmed = payload.label.trim();
     if (!trimmed) return null;
-    const prevSnapshot = routineData;
     const slug = trimmed
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
@@ -2370,15 +2435,16 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       .replace(/^_+|_+$/g, '')
       .slice(0, 24);
     const baseId = slug || 'CUSTOM';
+    const taken = { ...routineData.categories, ...routineData.dailyCategories };
     let id: RoutineCategoryId = baseId;
     let suffix = 2;
-    while (id in routineData.categories) {
+    while (id in taken) {
       id = `${baseId}_${suffix}`;
       suffix += 1;
     }
 
-    const nextCategories = {
-      ...routineData.categories,
+    mutateRoutineCategories('Criar categoria da rotina', scope, (current) => ({
+      ...current,
       [id]: {
         id,
         label: trimmed,
@@ -2386,47 +2452,21 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         bgClass: 'bg-cyan-100',
         textClass: 'text-cyan-800',
       },
-    };
-    mutateRoutine('Criar categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
     }));
-
-    if (isCloudSession) {
-      persistCloud(
-        'Criar categoria da rotina',
-        () =>
-          syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
-          }),
-        () => setRoutineData(prevSnapshot),
-      );
-    }
     return id;
   };
 
-  const deleteRoutineCategory = (id: RoutineCategoryId) => {
-    const keys = Object.keys(routineData.categories);
-    if (keys.length <= 1 || !(id in routineData.categories)) return;
-    const prevSnapshot = routineData;
-    const nextCategories = { ...routineData.categories };
-    delete nextCategories[id];
-
-    mutateRoutine('Remover categoria da rotina', (prev) => ({
-      ...prev,
-      categories: nextCategories,
-    }));
-
-    if (isCloudSession) {
-      persistCloud(
-        'Remover categoria da rotina',
-        () =>
-          syncApiRequest('/api/data/preferences', 'PATCH', {
-            routineCategories: nextCategories,
-          }),
-        () => setRoutineData(prevSnapshot),
-      );
-    }
+  const deleteRoutineCategory = (
+    id: RoutineCategoryId,
+    scope: RoutineCategoryScope = 'weekly',
+  ) => {
+    const current = scope === 'daily' ? getDailyCategories(routineData) : routineData.categories;
+    if (Object.keys(current).length <= 1 || !(id in current)) return;
+    mutateRoutineCategories('Remover categoria da rotina', scope, (map) => {
+      const next = { ...map };
+      delete next[id];
+      return next;
+    });
   };
 
   const togglePlanItem = (planId: string, itemId: string) => {
@@ -3874,6 +3914,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         editWeeklyTask,
         deleteWeeklyTask,
         rolloverWeeklyTasks,
+        moveWeeklyTaskToNextWeek,
         toggleHabitDay,
         addHabit,
         deleteHabit,

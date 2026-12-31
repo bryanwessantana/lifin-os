@@ -55,8 +55,9 @@ export function GoalsDashboard() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
+          compact
           featured
           label="Total acumulado"
           icon={<PiggyBank />}
@@ -71,6 +72,7 @@ export function GoalsDashboard() {
         />
 
         <StatTile
+          compact
           label="Movimentado no mês"
           icon={<TrendingUp />}
           tone={goalsMonthSummary.reservedInMonth >= 0 ? 'emerald' : 'amber'}
@@ -79,6 +81,7 @@ export function GoalsDashboard() {
         />
 
         <StatTile
+          compact
           label="Alvo total"
           icon={<Target />}
           tone="violet"
@@ -87,6 +90,7 @@ export function GoalsDashboard() {
         />
 
         <StatTile
+          compact
           label="Metas atingidas"
           icon={<Target />}
           tone="emerald"

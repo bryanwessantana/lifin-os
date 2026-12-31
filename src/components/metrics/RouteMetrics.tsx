@@ -272,9 +272,10 @@ export function OverviewMetricsPanel() {
       </div>
 
       {/* Secondary Bento Row */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none">
         {showRoutine && showGoals && (
           <StatTile
+            compact
             label={isEn ? 'Accumulated in goals' : 'Acumulado em metas'}
             icon={<PiggyBank />}
             tone="cyan"
@@ -299,6 +300,7 @@ export function OverviewMetricsPanel() {
 
         {showGoals && (
           <StatTile
+            compact
             label={isEn ? 'Goals reached' : 'Metas atingidas'}
             icon={<Target />}
             tone="violet"
@@ -313,6 +315,8 @@ export function OverviewMetricsPanel() {
         )}
 
         <StatTile
+          compact
+          className="last:odd:col-span-2 sm:last:odd:col-span-1"
           label={isEn ? 'Months ahead' : 'Meses à frente'}
           icon={<CalendarRange />}
           tone="neutral"

@@ -4,6 +4,7 @@ import { ChartColumn, Eye, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
+import { Select } from '@/components/ui/Select';
 import { Switch } from '@/components/ui/Switch';
 import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
@@ -30,36 +31,30 @@ interface CustomizeDashboardDrawerProps {
   onResetLayout: () => void;
 }
 
-function SegmentedOption<T extends string>({
+function ChartStyleRow<T extends string>({
+  label,
   value,
   options,
   onChange,
 }: {
+  label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (next: T) => void;
 }) {
   return (
-    <div className="mt-2.5 flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            className={cn(
-              'flex-1 min-w-[72px] cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-              active
-                ? 'bg-[#111827] font-semibold text-white shadow-xs dark:bg-cyan-500 dark:text-slate-950'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
-            )}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
+    <label className="flex items-center justify-between gap-3 px-4 py-2.5">
+      <span className="min-w-0 text-sm font-medium text-[var(--text-primary)]">{label}</span>
+      <span className="w-32 shrink-0">
+        <Select selectSize="sm" value={value} onChange={(e) => onChange(e.target.value as T)}>
+          {options.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </Select>
+      </span>
+    </label>
   );
 }
 
@@ -214,72 +209,53 @@ export function CustomizeDashboardDrawer({
               {isEn ? 'Chart style per widget' : 'Estilo de gráfico por visualização'}
             </h3>
 
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Annual evolution (Jan–Dec)' : 'Evolução anual (Jan–Dez)'}
-                </span>
-                <SegmentedOption<AnnualEvolutionChartType>
-                  value={config.chartTypes.annualEvolution}
-                  options={[
-                    { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
-                    { value: 'line', label: isEn ? 'Line' : 'Linhas' },
-                    { value: 'area', label: isEn ? 'Area' : 'Área' },
-                  ]}
-                  onChange={(v) => onChangeChartType('annualEvolution', v)}
-                />
-              </div>
-
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Budget health' : 'Saúde do orçamento'}
-                </span>
-                <SegmentedOption<BudgetHealthChartType>
-                  value={config.chartTypes.budgetHealth}
-                  options={[
-                    { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
-                    { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
-                    { value: 'radial', label: 'Radial' },
-                    { value: 'bar', label: isEn ? 'Bar' : 'Barra' },
-                    { value: 'kpi', label: 'KPI' },
-                  ]}
-                  onChange={(v) => onChangeChartType('budgetHealth', v)}
-                />
-              </div>
-
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Payment methods' : 'Meios de pagamento'}
-                </span>
-                <SegmentedOption<PaymentMethodsChartType>
-                  value={config.chartTypes.paymentMethods}
-                  options={[
-                    { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
-                    { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
-                    { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
-                    { value: 'radial', label: 'Radial' },
-                    { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
-                  ]}
-                  onChange={(v) => onChangeChartType('paymentMethods', v)}
-                />
-              </div>
-
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Category allocation' : 'Alocação de categorias'}
-                </span>
-                <SegmentedOption<CategoryAllocationChartType>
-                  value={config.chartTypes.categoryAllocation}
-                  options={[
-                    { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
-                    { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
-                    { value: 'radial', label: 'Radial' },
-                    { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
-                    { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
-                  ]}
-                  onChange={(v) => onChangeChartType('categoryAllocation', v)}
-                />
-              </div>
+            <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45">
+              <ChartStyleRow<AnnualEvolutionChartType>
+                label={isEn ? 'Annual evolution' : 'Evolução anual'}
+                value={config.chartTypes.annualEvolution}
+                options={[
+                  { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
+                  { value: 'line', label: isEn ? 'Line' : 'Linhas' },
+                  { value: 'area', label: isEn ? 'Area' : 'Área' },
+                ]}
+                onChange={(v) => onChangeChartType('annualEvolution', v)}
+              />
+              <ChartStyleRow<BudgetHealthChartType>
+                label={isEn ? 'Budget health' : 'Saúde do orçamento'}
+                value={config.chartTypes.budgetHealth}
+                options={[
+                  { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+                  { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
+                  { value: 'bar', label: isEn ? 'Bar' : 'Barra' },
+                  { value: 'kpi', label: 'KPI' },
+                ]}
+                onChange={(v) => onChangeChartType('budgetHealth', v)}
+              />
+              <ChartStyleRow<PaymentMethodsChartType>
+                label={isEn ? 'Payment methods' : 'Meios de pagamento'}
+                value={config.chartTypes.paymentMethods}
+                options={[
+                  { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
+                  { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+                  { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
+                  { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
+                ]}
+                onChange={(v) => onChangeChartType('paymentMethods', v)}
+              />
+              <ChartStyleRow<CategoryAllocationChartType>
+                label={isEn ? 'Category allocation' : 'Alocação de categorias'}
+                value={config.chartTypes.categoryAllocation}
+                options={[
+                  { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+                  { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
+                  { value: 'radial', label: 'Radial' },
+                  { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
+                  { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
+                ]}
+                onChange={(v) => onChangeChartType('categoryAllocation', v)}
+              />
             </div>
           </section>
 

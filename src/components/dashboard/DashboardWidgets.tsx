@@ -484,7 +484,7 @@ export function AnnualEvolutionWidget({
         />
       </div>
 
-      <div className="mt-5">
+      <div className="mt-4">
         <AnnualMultiChart
           points={points}
           chartType={chartType}

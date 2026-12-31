@@ -29,6 +29,8 @@ export interface StatTileProps {
   tone?: StatTone;
   /** Destaque principal de bento grid (alto contraste editorial, sem excesso de neon). */
   featured?: boolean;
+  /** Caixinha menor, para indicadores de apoio. */
+  compact?: boolean;
   /** 0–100: exibe barra de progresso. */
   progress?: number;
   /** Segmentos empilhados (ex.: fixos/variáveis/metas). */
@@ -43,6 +45,7 @@ export function StatTile({
   hint,
   tone = 'neutral',
   featured = false,
+  compact = false,
   progress,
   segments,
   className,
@@ -50,7 +53,8 @@ export function StatTile({
   return (
     <div
       className={cn(
-        'flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-[var(--space-card)] transition-colors',
+        'flex min-w-0 flex-col justify-between border transition-colors',
+        compact ? 'gap-1.5 rounded-xl p-3' : 'gap-2.5 rounded-2xl p-[var(--space-card)]',
         featured
           ? 'border-[#111827] bg-[#111827] text-white shadow-[var(--shadow-elevated)] dark:border-[var(--border-strong)] dark:bg-[#1c212c]'
           : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]',
@@ -69,7 +73,10 @@ export function StatTile({
         {icon && (
           <span
             className={cn(
-              'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl [&_svg]:h-4 [&_svg]:w-4',
+              'flex shrink-0 items-center justify-center',
+              compact
+                ? 'h-6 w-6 rounded-lg [&_svg]:h-3.5 [&_svg]:w-3.5'
+                : 'h-8 w-8 rounded-xl [&_svg]:h-4 [&_svg]:w-4',
               featured ? 'bg-white/10 text-white' : ICON_TONES[tone],
             )}
           >
@@ -81,9 +88,8 @@ export function StatTile({
       <div
         className={cn(
           'truncate font-semibold tracking-tight tabular-nums',
-          featured
-            ? 'text-3xl text-white sm:text-[32px]'
-            : 'text-2xl text-[var(--text-primary)]',
+          featured ? 'text-white' : 'text-[var(--text-primary)]',
+          compact ? 'text-base sm:text-lg' : featured ? 'text-3xl sm:text-[32px]' : 'text-2xl',
         )}
       >
         {value}
@@ -130,7 +136,8 @@ export function StatTile({
       {hint && (
         <p
           className={cn(
-            'text-xs leading-snug tabular-nums',
+            'leading-snug tabular-nums',
+            compact ? 'text-[11px]' : 'text-xs',
             featured ? 'text-slate-300' : 'text-[var(--text-muted)]',
           )}
         >
