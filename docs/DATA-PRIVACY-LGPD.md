@@ -24,7 +24,7 @@ Todos os dados de contas autenticadas são persistidos no PostgreSQL (Neon) via 
 | **Identidade & Sessão** | `users`, `accounts`, `sessions` | Nome de exibição, iniciais, e-mail, `avatar_url` (customizado ou `null`), provedor OAuth (`google`/`microsoft`), hash SHA-256 da sessão (`session_token_hash`) |
 | **Workspaces (CPF / CNPJ)** | `workspaces`, `workspace_members`, `workspace_invites` | Nome do workspace, tipo (`personal` \| `business`), CNPJ opcional, membros, papéis (`owner`/`admin`/`member`) e convites |
 | **Finanças & Metas** | `transactions`, `goals`, `goal_movements`, `monthly_templates`, `bank_connections` | Lançamentos (entradas/saídas), categorias, formas de pagamento, centros de custo (Business), metas financeiras, aportes/resgates e metadados de conexão bancária |
-| **Rotina & Performance** | `weekly_tasks`, `daily_habits`, `habit_logs`, `schedule_blocks`, `training_items`, `study_items`, `performance_goals` | Tarefas semanais, hábitos diários, blocos de horário, fichas de treino/estudo, metas de performance e roadmap visual |
+| **Rotina & Performance** | `weekly_tasks`, `daily_habits`, `habit_logs`, `schedule_blocks`, `dated_milestones`, `training_items`, `study_items`, `performance_goals` | Tarefas semanais, hábitos diários, blocos de horário, marcos com data, fichas de treino/estudo, metas de performance e roadmap visual |
 | **Preferências & Assinatura** | `user_preferences`, `subscriptions`, `beta_invite_codes` | Idioma (`pt-BR`/`en`), tema, densidade, fuso horário, regras de rotina/finanças, plano contratado e status Stripe/Beta |
 | **Integrações & IA (Cifrado)** | `integration_connections` | Status OAuth, escopos concedidos, `access_token_enc`, `refresh_token_enc` e chaves BYOK cifradas em **AES-256-GCM** |
 

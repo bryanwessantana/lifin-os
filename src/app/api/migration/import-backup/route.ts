@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { db } from '@/db';
 import {
   dailyHabits,
+  datedMilestones,
   goalMovements,
   goals,
   habitLogs,
@@ -17,7 +18,9 @@ import {
 } from '@/db/schema';
 import { MAX_BACKUP_JSON_BYTES } from '@/lib/jsonBackup';
 import { requireSession } from '@/lib/server/auth';
+import { loadDatedMilestones, withOutdatedSchemaFallback } from '@/lib/server/datedMilestones';
 import {
+  buildDatedMilestoneDedupeKey,
   buildGoalDedupeKey,
   buildGoalMovementDedupeKey,
   buildHabitDedupeKey,
@@ -40,6 +43,7 @@ function emptyCounts(): MigrationCounts {
     daily_habits: 0,
     habit_logs: 0,
     schedule_blocks: 0,
+    dated_milestones: 0,
     training_items: 0,
     study_items: 0,
     performance_goals: 0,
@@ -89,6 +93,13 @@ export async function POST(request: NextRequest) {
     await db.delete(dailyHabits).where(eq(dailyHabits.userId, userId));
     await db.delete(weeklyTasks).where(eq(weeklyTasks.userId, userId));
     await db.delete(scheduleBlocks).where(eq(scheduleBlocks.userId, userId));
+    await withOutdatedSchemaFallback(
+      db
+        .delete(datedMilestones)
+        .where(eq(datedMilestones.userId, userId))
+        .then(() => undefined),
+      undefined,
+    );
     await db.delete(trainingItems).where(eq(trainingItems.userId, userId));
     await db.delete(studyItems).where(eq(studyItems.userId, userId));
     await db.delete(performanceGoals).where(eq(performanceGoals.userId, userId));
@@ -382,6 +393,34 @@ export async function POST(request: NextRequest) {
   if (blocksToInsert.length > 0) {
     await db.insert(scheduleBlocks).values(blocksToInsert);
     imported.schedule_blocks = blocksToInsert.length;
+  }
+
+  const existingMilestoneKeys = new Set(
+    (mode === 'merge' ? await loadDatedMilestones(userId) : []).map((row) =>
+      buildDatedMilestoneDedupeKey(row.startDate, row.title),
+    ),
+  );
+  const milestonesToInsert = [];
+  for (const row of plan.datedMilestones) {
+    if (existingMilestoneKeys.has(row.dedupeKey)) {
+      skipped.dated_milestones += 1;
+      continue;
+    }
+    existingMilestoneKeys.add(row.dedupeKey);
+    milestonesToInsert.push({
+      id: row.id,
+      userId: row.userId,
+      startDate: row.startDate,
+      endDate: row.endDate,
+      title: row.title,
+      category: row.category,
+      notes: row.notes,
+      status: row.status,
+    });
+  }
+  if (milestonesToInsert.length > 0) {
+    await db.insert(datedMilestones).values(milestonesToInsert);
+    imported.dated_milestones = milestonesToInsert.length;
   }
 
   /* 8. Training Items */

@@ -10,6 +10,12 @@ import {
   calculatePeriodAdherenceSnapshots,
 } from '@/lib/calculations';
 import { isValidIsoDate } from '@/lib/dateUtils';
+import { daysBetween, getMilestoneStatus, isMilestoneClosed, sortMilestones } from '@/lib/datedMilestones';
+import {
+  extractExplicitDates,
+  mentionsRecurrence,
+  toDateRange,
+} from '@/lib/explicitDates';
 import { formatBRL, formatDateBR, formatPercent } from '@/lib/format';
 import { createLocalId } from '@/lib/ids';
 import { calculateFinanceRouteMetrics } from '@/lib/metrics';
@@ -29,6 +35,7 @@ import {
   TIME_SLOTS_30MIN,
   type DayOfWeek,
   type GoalStatus,
+  type MilestoneStatus,
   type PlanType,
   type RoutineCategoryId,
   type RoutineWeekData,
@@ -116,6 +123,14 @@ export type AssistantChatAction =
       notes?: string;
     }
   | {
+      type: 'create_dated_milestone';
+      title: string;
+      startDate: string; // YYYY-MM-DD
+      endDate: string; // YYYY-MM-DD
+      category: RoutineCategoryId;
+      notes?: string;
+    }
+  | {
       type: 'update_performance_goal';
       goalId: string;
       title?: string;
@@ -168,7 +183,8 @@ export const CHAT_ACTION_LABELS: Record<AssistantChatActionType, string> = {
   create_goal_movement: 'Movimentar meta',
   create_weekly_task: 'Nova tarefa semanal',
   toggle_habit: 'Marcar hábito',
-  create_schedule_block: 'Bloco na grade',
+  create_schedule_block: 'Bloco recorrente na grade',
+  create_dated_milestone: 'Marco com data',
   update_performance_goal: 'Atualizar meta de performance',
   toggle_plan_item: 'Concluir treino / estudo',
   add_plan_item: 'Registrar treino / estudo',
@@ -239,6 +255,16 @@ export interface ChatContextSnapshot {
       startTime: TimeSlot;
       durationMinutes: number;
       title: string;
+      category: RoutineCategoryId;
+    }>;
+    /** Eventos em andamento ou futuros, em ordem cronológica. */
+    upcomingMilestones?: Array<{
+      id: string;
+      title: string;
+      startDate: string;
+      endDate: string;
+      daysUntilStart: number;
+      status: MilestoneStatus;
       category: RoutineCategoryId;
     }>;
     performanceGoals: Array<{
@@ -356,6 +382,19 @@ export function buildCompactChatContext(params: {
       category: b.category,
     }));
 
+  const upcomingMilestones = sortMilestones(routine.datedMilestones ?? [])
+    .filter((m) => !isMilestoneClosed(m, todayIso))
+    .slice(0, 12)
+    .map((m) => ({
+      id: m.id,
+      title: m.title,
+      startDate: m.startDate,
+      endDate: m.endDate,
+      daysUntilStart: Math.max(0, daysBetween(todayIso, m.startDate)),
+      status: getMilestoneStatus(m),
+      category: m.category,
+    }));
+
   const performanceGoals = routine.performanceGoals.slice(0, 12).map((pg) => ({
     id: pg.id,
     title: pg.title,
@@ -404,6 +443,7 @@ export function buildCompactChatContext(params: {
       weeklyTasks,
       dailyHabits,
       todayBlocks,
+      upcomingMilestones,
       performanceGoals,
       trainingAndStudyPlans,
     },
@@ -628,6 +668,24 @@ function sanitizeChatAction(
     };
   }
 
+  if (type === 'create_dated_milestone') {
+    const title = cleanText(r.title, 120);
+    // Sem data válida não há fallback: um marco na data errada é pior do que nenhum
+    if (!title || typeof r.startDate !== 'string' || !isValidIsoDate(r.startDate)) return null;
+    const notes = cleanText(r.notes, 180) || undefined;
+    return {
+      type: 'create_dated_milestone',
+      title,
+      startDate: r.startDate,
+      endDate:
+        typeof r.endDate === 'string' && isValidIsoDate(r.endDate) && r.endDate >= r.startDate
+          ? r.endDate
+          : r.startDate,
+      category: pickOne(r.category, ROUTINE_CATEGORIES, 'PLANEJAMENTO'),
+      ...(notes ? { notes } : {}),
+    };
+  }
+
   if (type === 'update_performance_goal') {
     const goalId = typeof r.goalId === 'string' ? r.goalId.trim() : '';
     const currentValue = Number(r.currentValue);
@@ -699,6 +757,56 @@ function sanitizeChatAction(
   return null;
 }
 
+/**
+ * Impede que um evento com data específica vire bloco recorrente da grade, mesmo que o
+ * modelo ignore a regra do prompt. A data vem da própria ação, do título ou da mensagem do
+ * usuário. Retorna `null` quando há data, mas não dá para saber qual vale para o evento.
+ */
+function enforceDatedMilestone(
+  block: Extract<AssistantChatAction, { type: 'create_schedule_block' }>,
+  raw: Record<string, unknown>,
+  userMessage: string,
+  todayIso: string,
+): AssistantChatAction | null {
+  const isoOf = (value: unknown) =>
+    typeof value === 'string' && isValidIsoDate(value) ? value : undefined;
+
+  let range: { start: string; end: string } | undefined;
+  const start = isoOf(raw.startDate) ?? isoOf(raw.date);
+  if (start) {
+    const end = isoOf(raw.endDate);
+    range = { start, end: end && end >= start ? end : start };
+  } else {
+    const sources = [block.title];
+    // "Toda terça a partir de 10/02" continua sendo um bloco recorrente
+    if (!mentionsRecurrence(userMessage)) sources.push(block.notes ?? '', userMessage);
+    for (const source of sources) {
+      const found = extractExplicitDates(source, todayIso);
+      if (found.dates.length === 0) continue;
+      if (found.dates.length > 1 && !found.isRange) return null;
+      range = toDateRange(found);
+      break;
+    }
+  }
+  if (!range) return block;
+
+  // Preserva o horário só quando ele veio na proposta (não o padrão da sanitização)
+  const time = raw.startTime === block.startTime ? `Horário: ${block.startTime}` : '';
+  const notes = [time, block.notes].filter(Boolean).join(' · ');
+  return {
+    type: 'create_dated_milestone',
+    title: block.title,
+    startDate: range.start,
+    endDate: range.end,
+    category: block.category,
+    ...(notes ? { notes } : {}),
+  };
+}
+
+function formatDateRangeBR(start: string, end: string): string {
+  return start === end ? formatDateBR(start) : `${formatDateBR(start)} a ${formatDateBR(end)}`;
+}
+
 function defaultActionTitle(action: AssistantChatAction): string {
   switch (action.type) {
     case 'create_transaction':
@@ -715,6 +823,8 @@ function defaultActionTitle(action: AssistantChatAction): string {
       return `Marcar hábito${action.habitTitle ? ` "${action.habitTitle}"` : ''} (${action.day})`;
     case 'create_schedule_block':
       return `Bloco: ${action.title} (${action.day} ${action.startTime})`;
+    case 'create_dated_milestone':
+      return `Marco: ${action.title} (${formatDateRangeBR(action.startDate, action.endDate)})`;
     case 'update_performance_goal':
       return `Atualizar meta${action.title ? ` "${action.title}"` : ''} para ${action.currentValue}`;
     case 'toggle_plan_item':
@@ -763,6 +873,8 @@ export function parseAssistantChatResponse(
   opts?: {
     selectedMonthKey?: MonthKey;
     todayIso?: string;
+    /** Mensagem atual do usuário, usada para reconhecer datas específicas. */
+    userMessage?: string;
     makeId?: (prefix: string) => string;
   },
 ): ParsedAssistantChatResponse {
@@ -806,10 +918,45 @@ export function parseAssistantChatResponse(
     const rec = item as Record<string, unknown>;
     const candidateAction =
       rec.action && typeof rec.action === 'object' ? rec.action : rec;
-    const sanitized = sanitizeChatAction(candidateAction, selectedMonthKey, todayIso);
+    let sanitized = sanitizeChatAction(candidateAction, selectedMonthKey, todayIso);
     if (!sanitized) {
       rejectedActions += 1;
       continue;
+    }
+
+    let convertedToMilestone = false;
+    if (sanitized.type === 'create_schedule_block') {
+      const { title } = sanitized;
+      sanitized = enforceDatedMilestone(
+        sanitized,
+        candidateAction as Record<string, unknown>,
+        opts?.userMessage ?? '',
+        todayIso,
+      );
+      if (!sanitized) {
+        rejectedActions += 1;
+        insights.push(
+          `"${title}" não foi para a grade semanal porque você citou mais de uma data. Informe a data exata para eu criar o marco.`,
+        );
+        continue;
+      }
+      convertedToMilestone = sanitized.type === 'create_dated_milestone';
+    }
+
+    if (sanitized.type === 'create_dated_milestone') {
+      const { title, startDate } = sanitized;
+      const isDuplicate = actions.some(
+        ({ action }) =>
+          action.type === 'create_dated_milestone' &&
+          action.startDate === startDate &&
+          action.title.toLowerCase() === title.toLowerCase(),
+      );
+      if (isDuplicate) continue;
+    }
+    if (convertedToMilestone) {
+      insights.push(
+        'Como há uma data específica, a proposta vai para Marcos & Prazos, e não para a grade semanal.',
+      );
     }
 
     const impact =
@@ -819,7 +966,8 @@ export function parseAssistantChatResponse(
 
     actions.push({
       id: makeId('act'),
-      title: cleanText(rec.title, 120) || defaultActionTitle(sanitized),
+      title:
+        (convertedToMilestone ? '' : cleanText(rec.title, 120)) || defaultActionTitle(sanitized),
       rationale:
         cleanText(rec.rationale, 240) ||
         'Proposta gerada com base no seu contexto atual.',
@@ -863,11 +1011,20 @@ Regras obrigatórias:
    - { "type": "create_weekly_task", "title": "...", "category": "ESTUDOS"|"TREINO_SAUDE"|"ESPIRITUAL"|"PLANEJAMENTO"|"ROTINA_CASA"|"TRABALHO"|"LAZER_SOCIAL", "targetCount": 1, "priority": "ALTA"|"MEDIA"|"BAIXA", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM" }
    - { "type": "toggle_habit", "habitId": "<id existente>", "habitTitle": "...", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM" }
    - { "type": "create_schedule_block", "day": "SEG"|"TER"|"QUA"|"QUI"|"SEX"|"SAB"|"DOM", "startTime": "09:00", "durationSlots": 2, "title": "...", "category": "TRABALHO"|"ESTUDOS"|"TREINO_SAUDE"|"PLANEJAMENTO"|"ESPIRITUAL"|"ROTINA_CASA"|"LAZER_SOCIAL"|"SONO_DESCANSO", "notes": "..." }
+     (bloco RECORRENTE: repete toda semana no mesmo dia e horário; não aceita data)
+   - { "type": "create_dated_milestone", "title": "...", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "category": "TRABALHO"|"ESTUDOS"|"TREINO_SAUDE"|"PLANEJAMENTO"|"ESPIRITUAL"|"ROTINA_CASA"|"LAZER_SOCIAL"|"SONO_DESCANSO", "notes": "..." }
+     (evento, marco ou prazo com data EXATA; em evento de um dia, "endDate" é igual a "startDate"; se houver horário, coloque-o em "notes")
    - { "type": "update_performance_goal", "goalId": "<id existente>", "title": "...", "currentValue": 5, "status": "EM_ANDAMENTO"|"CONCLUIDA"|"ATRASADA"|"PLANEJADA" }
    - { "type": "toggle_plan_item", "planId": "<id existente em routine.trainingAndStudyPlans>", "itemId": "<id existente em items>", "planTitle": "...", "itemName": "...", "planType": "ACADEMIA"|"ARTE_MARCIAL"|"ESTUDO" }
    - { "type": "add_plan_item", "planId": "<opcional se existir plano>", "planTitle": "...", "planType": "ACADEMIA"|"ARTE_MARCIAL"|"ESTUDO", "name": "...", "details": "...", "completed": true }
    - { "type": "update_consistency_target", "targetPercent": 85 }
-4. Use SEMPRE IDs reais presentes em context (goals[].id, routine.dailyHabits[].id, finance.recentTransactions[].id, routine.performanceGoals[].id, routine.trainingAndStudyPlans[].id e items[].id). Nunca invente IDs.`;
+4. Use SEMPRE IDs reais presentes em context (goals[].id, routine.dailyHabits[].id, finance.recentTransactions[].id, routine.performanceGoals[].id, routine.trainingAndStudyPlans[].id e items[].id). Nunca invente IDs.
+5. Grade semanal x evento com data:
+   - NUNCA salve eventos com data futura em um bloco recorrente da semana atual. Se o usuário informar uma data ("15/03", "10 de agosto", "amanhã", "próxima sexta", "de 5 a 9 de maio"), use "create_dated_milestone".
+   - Use "create_schedule_block" somente para atividades que se repetem toda semana ("toda terça às 19h", "academia seg/qua/sex").
+   - Resolva datas relativas a partir de context.today e responda sempre em YYYY-MM-DD. Sem ano informado, use a próxima ocorrência futura.
+   - Se a data estiver incompleta (ex.: só "em março"), pergunte o dia em "reply" e deixe "actions": [].
+   - Para perguntas sobre próximos eventos e prazos, use context.routine.upcomingMilestones.`;
 
 /* -------------------------------------------------------------------------- */
 /* Fallback Determinístico Local (Modo Demo ou sem chave de IA no servidor)   */
@@ -983,6 +1140,55 @@ export function buildLocalChatFallback(
         insights: [
           `Sobra atual em ${ctx.monthLabel}: ${formatBRL(ctx.finance.surplus)}`,
         ],
+        rejectedActions: 0,
+      };
+    }
+  }
+
+  // 1b. Evento, marco ou prazo com data específica
+  if (
+    /(evento|marco|prazo|entrega|prova|exame|viagem|consulta|reuni|compromisso|agend|deadline|anivers|lembr)/i.test(
+      lower,
+    ) &&
+    !mentionsRecurrence(message)
+  ) {
+    const found = extractExplicitDates(message, ctx.today);
+    if (found.dates.length === 1 || found.isRange) {
+      const { start, end } = toDateRange(found);
+      const title =
+        found.rest
+          .replace(
+            /^(?:(?:por favor|me|pode|agende|agendar|agenda|marque|marcar|crie|criar|cria|adicione|adicionar|lembre|lembrar)\s+)+/i,
+            '',
+          )
+          .replace(/^(?:de|do|da|um|uma|o|a)\s+/i, '')
+          .replace(/(?:\s+(?:no dia|dia|em|no|na|para|pra|de|entre|a|até|e))+(?=\s*(?:[.,!?]|$))/i, '')
+          .replace(/[\s.,!?]+$/, '')
+          .slice(0, 120) || 'Evento';
+      const action: AssistantChatAction = {
+        type: 'create_dated_milestone',
+        title: title.charAt(0).toUpperCase() + title.slice(1),
+        startDate: start,
+        endDate: end,
+        category: /(prova|exame|estud)/i.test(lower)
+          ? 'ESTUDOS'
+          : /consulta/i.test(lower)
+            ? 'TREINO_SAUDE'
+            : /(viagem|anivers)/i.test(lower)
+              ? 'LAZER_SOCIAL'
+              : 'PLANEJAMENTO',
+      };
+      actions.push({
+        id: createLocalId('act'),
+        title: defaultActionTitle(action),
+        rationale: 'Evento com data específica: fica em Marcos & Prazos, fora da grade semanal.',
+        impact: 'medio',
+        action,
+      });
+      return {
+        reply: `Preparei o marco "${action.title}" para ${formatDateRangeBR(start, end)}. Confira os detalhes e clique em "Confirmar e salvar" para aplicar.`,
+        actions,
+        insights: [],
         rejectedActions: 0,
       };
     }
@@ -1241,7 +1447,7 @@ export function buildLocalChatFallback(
 /* -------------------------------------------------------------------------- */
 
 export interface PostActionLink {
-  href: '/finances' | '/routine' | '/performance';
+  href: '/finances' | '/routine' | '/routine/milestones' | '/performance';
   label: string;
 }
 
@@ -1291,6 +1497,15 @@ export function buildPostActionMetadata(actions: AssistantChatAction[]): PostAct
         linkMap.set('/routine', { href: '/routine', label: 'Ver em Rotina' });
         followUpSet.add('Fechar meu dia');
         followUpSet.add('Como está minha aderência na semana?');
+        followUpSet.add('Planejar minha semana');
+        break;
+      }
+      case 'create_dated_milestone': {
+        linkMap.set('/routine/milestones', {
+          href: '/routine/milestones',
+          label: 'Ver em Marcos & Prazos',
+        });
+        followUpSet.add('Quais são meus próximos prazos?');
         followUpSet.add('Planejar minha semana');
         break;
       }

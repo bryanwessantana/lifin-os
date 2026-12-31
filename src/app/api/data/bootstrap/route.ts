@@ -18,6 +18,7 @@ import {
 } from '@/db/schema';
 import { requireSession } from '@/lib/server/auth';
 import { mapDatabaseBootstrapToLifeOs } from '@/lib/server/bootstrapMapper';
+import { loadDatedMilestones } from '@/lib/server/datedMilestones';
 import type { MonthTemplate } from '@/lib/templates';
 
 interface PgErrorShape {
@@ -102,6 +103,7 @@ export async function GET(request: NextRequest) {
       habitRows,
       logRows,
       blockRows,
+      milestoneRows,
       trainingRows,
       studyRows,
       perfGoalRows,
@@ -116,6 +118,7 @@ export async function GET(request: NextRequest) {
       db.select().from(dailyHabits).where(eq(dailyHabits.userId, userId)),
       db.select().from(habitLogs).where(eq(habitLogs.userId, userId)),
       db.select().from(scheduleBlocks).where(eq(scheduleBlocks.userId, userId)),
+      loadDatedMilestones(userId),
       db.select().from(trainingItems).where(eq(trainingItems.userId, userId)),
       db.select().from(studyItems).where(eq(studyItems.userId, userId)),
       db.select().from(performanceGoals).where(eq(performanceGoals.userId, userId)),
@@ -140,6 +143,7 @@ export async function GET(request: NextRequest) {
       dailyHabits: habitRows,
       habitLogs: logRows,
       scheduleBlocks: blockRows,
+      datedMilestones: milestoneRows,
       trainingItems: trainingRows,
       studyItems: studyRows,
       performanceGoals: perfGoalRows,

@@ -8,6 +8,7 @@ export interface WorkspaceCopy {
   routineTabs: {
     focus: string;
     schedule: string;
+    milestones: string;
     plans: string;
   };
   performancePanelTitle: string;
@@ -21,6 +22,7 @@ const PERSONAL_COPY_PT: WorkspaceCopy = {
   routineTabs: {
     focus: 'Foco Semanal',
     schedule: 'Grade Horária',
+    milestones: 'Marcos & Prazos',
     plans: 'Treinos & Estudos',
   },
   performancePanelTitle: 'Evolução & ritmo rumo às metas',
@@ -35,6 +37,7 @@ const PERSONAL_COPY_EN: WorkspaceCopy = {
   routineTabs: {
     focus: 'Weekly Focus',
     schedule: 'Schedule Grid',
+    milestones: 'Milestones & Deadlines',
     plans: 'Training & Study',
   },
   performancePanelTitle: 'Progress & pace toward goals',
@@ -58,6 +61,7 @@ const BUSINESS_COPY_PT: WorkspaceCopy = {
   routineTabs: {
     focus: 'Prioridades da Equipe',
     schedule: 'Agenda & Reuniões',
+    milestones: 'Marcos & Prazos',
     plans: 'Capacitação & OKRs',
   },
   performancePanelTitle: 'Indicadores da Equipe & Ritmo de OKRs',
@@ -81,6 +85,7 @@ const BUSINESS_COPY_EN: WorkspaceCopy = {
   routineTabs: {
     focus: 'Team Priorities',
     schedule: 'Calendar & Meetings',
+    milestones: 'Milestones & Deadlines',
     plans: 'Training & OKRs',
   },
   performancePanelTitle: 'Team Metrics & OKR Pace',

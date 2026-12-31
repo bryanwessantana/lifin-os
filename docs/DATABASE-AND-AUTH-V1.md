@@ -36,6 +36,7 @@ erDiagram
     users ||--o{ weekly_tasks : "planeja"
     users ||--o{ daily_habits : "acompanha"
     users ||--o{ schedule_blocks : "agenda"
+    users ||--o{ dated_milestones : "marca datas"
     users ||--o{ training_items : "treina"
     users ||--o{ study_items : "estuda"
     users ||--o{ performance_goals : "mede"
@@ -106,6 +107,12 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
 
 export const transactionKindEnum = pgEnum('transaction_kind', ['INCOME', 'EXPENSE']);
 export const transactionStatusEnum = pgEnum('transaction_status', ['PAGO', 'PENDENTE']);
+export const milestoneStatusEnum = pgEnum('milestone_status', [
+  'pending',
+  'in_progress',
+  'completed',
+  'canceled',
+]);
 export const paymentMethodEnum = pgEnum('payment_method', [
   'Pix',
   'Boleto',
@@ -456,6 +463,29 @@ export const scheduleBlocks = pgTable(
   ],
 );
 
+// Eventos, marcos e prazos com data real (não recorrentes)
+export const datedMilestones = pgTable(
+  'dated_milestones',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(), // igual a start_date em eventos de um dia
+    title: varchar('title', { length: 120 }).notNull(),
+    category: varchar('category', { length: 40 }).notNull(),
+    notes: text('notes'),
+    status: milestoneStatusEnum('status').notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('dated_milestones_user_start_idx').on(t.userId, t.startDate),
+    check('dated_milestones_date_range', sql`${t.endDate} >= ${t.startDate}`),
+  ],
+);
+
 export const trainingItems = pgTable(
   'training_items',
   {
@@ -626,6 +656,7 @@ O formato atual (`LifeOsJsonBackup`, `schemaVersion: 1` em `src/lib/jsonBackup.t
    - `routineData.weeklyTasks[]` → `weekly_tasks` (com `weekStartDate` atual) + snapshots de `routineData.weekHistory`.
    - `routineData.dailyTasks[]` → `daily_habits` (`localHabitId → uuid`) + gera registros em `habit_logs` para a semana ativa e todas as semanas de `weekHistory`.
    - `routineData.blocks[]` → `schedule_blocks` (grade padrão `weekStartDate = null`).
+   - `routineData.datedMilestones[]` → `dated_milestones` (dedupe por `startDate + title`).
    - `routineData.trainingAndStudyPlans[]`:
      - `type IN ('ACADEMIA', 'ARTE_MARCIAL')` → expande `items[]` em `training_items`.
      - `type === 'ESTUDO'` → expande `items[]` em `study_items`.
