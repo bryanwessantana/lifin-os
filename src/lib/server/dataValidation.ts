@@ -207,6 +207,7 @@ export interface TransactionPatchInput {
     status: TransactionStatus;
     isPlanned: boolean;
     isFixed: boolean;
+    fixedBillKey: string | null;
     goalId: string | null;
     goalMovementId: string | null;
     notes: string | null;
@@ -265,6 +266,15 @@ export function validateTransactionPatch(body: unknown): ValidationResult<Transa
   }
   if (body.isPlanned !== undefined) updates.isPlanned = Boolean(body.isPlanned);
   if (body.isFixed !== undefined) updates.isFixed = Boolean(body.isFixed);
+  if (body.fixedBillKey !== undefined) {
+    if (body.fixedBillKey === null || body.fixedBillKey === '') {
+      updates.fixedBillKey = null;
+    } else if (typeof body.fixedBillKey === 'string' && body.fixedBillKey.length <= 80) {
+      updates.fixedBillKey = body.fixedBillKey;
+    } else {
+      return { ok: false, error: 'Campo "fixedBillKey" inválido.' };
+    }
+  }
   if (body.goalId !== undefined) {
     if (body.goalId === null || body.goalId === '') {
       updates.goalId = null;
@@ -292,6 +302,65 @@ export function validateTransactionPatch(body: unknown): ValidationResult<Transa
   }
 
   return { ok: true, data: { id: id.data, updates } };
+}
+
+export interface TransactionSeriesInput {
+  creates: TransactionCreateInput[];
+  updates: TransactionPatchInput[];
+  deletes: string[];
+}
+
+const MAX_SERIES_ITEMS = 240;
+
+/** Alterações em lote nas ocorrências futuras (pendentes) de uma Conta Fixa. */
+export function validateTransactionSeries(
+  body: unknown,
+): ValidationResult<TransactionSeriesInput> {
+  if (!isObj(body)) return { ok: false, error: 'Payload inválido.' };
+  const { creates = [], updates = [], deletes = [] } = body;
+  if (!Array.isArray(creates) || !Array.isArray(updates) || !Array.isArray(deletes)) {
+    return { ok: false, error: 'Campos "creates", "updates" e "deletes" devem ser listas.' };
+  }
+  const total = creates.length + updates.length + deletes.length;
+  if (total === 0) return { ok: false, error: 'Nenhuma alteração para aplicar.' };
+  if (total > MAX_SERIES_ITEMS) return { ok: false, error: 'Alterações demais em uma requisição.' };
+
+  const data: TransactionSeriesInput = { creates: [], updates: [], deletes: [] };
+  for (const raw of creates) {
+    const v = validateTransactionCreate(raw);
+    if (!v.ok) return v;
+    if (
+      v.data.kind !== 'EXPENSE' ||
+      v.data.status !== 'PENDENTE' ||
+      !v.data.isFixed ||
+      !v.data.fixedBillKey ||
+      v.data.goalId ||
+      v.data.goalMovementId
+    ) {
+      return { ok: false, error: 'Ocorrências projetadas devem ser contas fixas pendentes.' };
+    }
+    data.creates.push(v.data);
+  }
+  for (const raw of updates) {
+    const v = validateTransactionPatch(raw);
+    if (!v.ok) return v;
+    const u = v.data.updates;
+    if (
+      u.status !== undefined ||
+      u.paidDate !== undefined ||
+      u.goalId !== undefined ||
+      u.goalMovementId !== undefined
+    ) {
+      return { ok: false, error: 'Status e metas não podem ser alterados em lote.' };
+    }
+    data.updates.push(v.data);
+  }
+  for (const raw of deletes) {
+    const v = parseUuid(raw);
+    if (!v.ok) return v;
+    data.deletes.push(v.data);
+  }
+  return { ok: true, data };
 }
 
 /* --------------------------------- Goals -------------------------------- */

@@ -64,8 +64,8 @@ function PlanMonthDialogContent({ initialTarget }: { initialTarget: MonthKey }) 
 
   const template = monthTemplates.find((t) => t.id === templateId);
   const preview = useMemo(
-    () => buildPlannedMonthEntries(financeData, target, { mode, template, idSeed: 'preview' }),
-    [financeData, target, mode, template],
+    () => buildPlannedMonthEntries(financeData, target, { mode, template, replaceExisting, idSeed: 'preview' }),
+    [financeData, target, mode, template, replaceExisting],
   );
 
   const existing = financeData.months[target];

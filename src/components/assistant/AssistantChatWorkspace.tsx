@@ -1261,6 +1261,12 @@ export function AssistantChatWorkspace() {
             isPlanned: existing.isPlanned,
             isFixed: act.kind === 'EXPENSE' ? Boolean((existing as { isFixed?: boolean }).isFixed) : false,
             goalId: act.kind === 'EXPENSE' ? (existing as { goalId?: string }).goalId : undefined,
+            // Ao desfazer, volta para a mesma série sem projetar os meses de novo
+            fixedBillId:
+              act.kind === 'EXPENSE'
+                ? (existing as { fixedBillId?: string }).fixedBillId
+                : undefined,
+            projectRecurrence: false,
             notes: existing.notes,
           });
           deleteTransaction(act.kind, act.transactionId);

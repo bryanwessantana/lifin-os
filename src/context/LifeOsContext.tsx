@@ -60,6 +60,20 @@ import {
   type PlanMonthMode,
 } from '@/lib/months';
 import {
+  EMPTY_RECURRENCE_CHANGES,
+  applyExpenseUpdates,
+  applyRecurrenceChanges,
+  hasRecurrenceChanges,
+  planExpenseEdit,
+  planForwardDelete,
+  planRecurrenceStart,
+  resolveRecurrenceGroupId,
+  revertRecurrenceChanges,
+  type RecurrenceChanges,
+  type RecurrenceScope,
+  type TransactionUpdates,
+} from '@/lib/recurrence';
+import {
   DEFAULT_PLAN_SUBSCRIPTION,
   getEntitlements,
   sanitizePlanSubscription,
@@ -260,18 +274,15 @@ interface LifeOsContextValue {
   updateTransaction: (
     kind: 'INCOME' | 'EXPENSE',
     id: string,
-    updates: {
-      amount: number;
-      date: string;
-      isPlanned: boolean;
-      description?: string;
-      category?: IncomeCategory | ExpenseCategory;
-      isFixed?: boolean;
-      goalId?: string;
-      notes?: string;
-    },
+    updates: TransactionUpdates,
+    /** Em contas fixas: só este mês (padrão) ou também os próximos. */
+    scope?: RecurrenceScope,
   ) => void;
-  deleteTransaction: (kind: 'INCOME' | 'EXPENSE', id: string) => void;
+  deleteTransaction: (
+    kind: 'INCOME' | 'EXPENSE',
+    id: string,
+    scope?: RecurrenceScope,
+  ) => void;
   addGoal: (payload: {
     name: string;
     category: GoalCategory;
@@ -1094,6 +1105,84 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
 
   // --- Finance Actions ---
 
+  const recurrenceContext = () => ({
+    currentMonth: getCurrentMonthKey(accountProfile.timezone),
+    makeId: () => (isCloudSession ? makeCloudUuid() : createLocalId('exp')),
+  });
+
+  /**
+   * Persiste o lançamento de origem e, se ele foi salvo, as alterações nos próximos meses.
+   * Se só a série falhar, desfaz apenas as ocorrências futuras.
+   */
+  const persistWithRecurrence = (
+    label: string,
+    request: () => Promise<unknown>,
+    changes: RecurrenceChanges,
+    prevSnapshot: FinanceYearData,
+  ) => {
+    let sourceSaved = false;
+    persistCloud(
+      label,
+      async () => {
+        await request();
+        sourceSaved = true;
+      },
+      () => setFinanceData(prevSnapshot),
+    );
+    if (!hasRecurrenceChanges(changes)) return;
+
+    persistCloud(
+      `${label} (próximos meses)`,
+      async () => {
+        if (!sourceSaved) return;
+        const { skippedIds } = await syncApiRequest<{ skippedIds: string[] }>(
+          '/api/data/transactions/series',
+          'POST',
+          {
+            creates: changes.creates.map((exp) => ({
+              id: exp.id,
+              kind: 'EXPENSE',
+              monthKey: exp.monthKey,
+              description: exp.description,
+              category: exp.category,
+              amount: exp.amount,
+              transactionDate: exp.dueDate,
+              paymentMethod: exp.paymentMethod,
+              status: exp.status,
+              isPlanned: exp.isPlanned,
+              isFixed: exp.isFixed,
+              fixedBillKey: exp.fixedBillId,
+              installmentCurrent: exp.installment?.current,
+              installmentTotal: exp.installment?.total,
+              notes: exp.notes ?? null,
+            })),
+            updates: changes.updates
+              .filter((u) => isUuidString(u.id))
+              .map(({ id, changes: c }) => ({
+                id,
+                description: c.description,
+                category: c.category,
+                amount: c.amount,
+                transactionDate: c.dueDate,
+                isPlanned: c.isPlanned,
+                paymentMethod: c.paymentMethod,
+                fixedBillKey: c.fixedBillId,
+                ...('notes' in c ? { notes: c.notes ?? null } : {}),
+              })),
+            deletes: changes.deletes.filter(isUuidString),
+          },
+        );
+        // Meses que outro dispositivo já havia gerado: descarta a cópia local
+        if (skippedIds.length > 0) {
+          setFinanceData((prev) =>
+            applyRecurrenceChanges(prev, { creates: [], updates: [], deletes: skippedIds }),
+          );
+        }
+      },
+      () => setFinanceData((prev) => revertRecurrenceChanges(prev, changes, prevSnapshot)),
+    );
+  };
+
   const addTransaction = (payload: NewTransactionPayload) => {
     const prevSnapshot = financeData;
     const stamp = Date.now();
@@ -1117,6 +1206,35 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         ? makeCloudUuid()
         : `mov-tx-${stamp}`
       : undefined;
+
+    const expense: ExpenseItem = {
+      id,
+      monthKey: targetMonthKey,
+      description: payload.description,
+      category: payload.category as ExpenseCategory,
+      amount: payload.amount,
+      dueDate: payload.date,
+      paidDate: payload.status === 'PAGO' ? payload.date : undefined,
+      paymentMethod: payload.paymentMethod,
+      status: payload.status,
+      isPlanned: payload.isPlanned,
+      isFixed: payload.isFixed,
+      fixedBillId: payload.fixedBillId,
+      goalId: linkedGoalId,
+      goalMovementId: linkedMovId,
+      ...(payload.notes ? { notes: payload.notes } : {}),
+    };
+    let recurrence = EMPTY_RECURRENCE_CHANGES;
+    if (
+      payload.kind === 'EXPENSE' &&
+      payload.isFixed &&
+      payload.projectRecurrence !== false &&
+      isValidIsoDate(payload.date)
+    ) {
+      const ctx = recurrenceContext();
+      expense.fixedBillId = resolveRecurrenceGroupId(financeData, expense, ctx.makeId);
+      recurrence = planRecurrenceStart(financeData, expense, ctx);
+    }
 
     mutateFinance(`Adicionar ${payload.description}`, (prev) => {
       const { data: withMonth, record: monthRec } = ensureMonthRecord(
@@ -1149,40 +1267,26 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      const item: ExpenseItem = {
-        id,
-        monthKey: targetMonthKey,
-        description: payload.description,
-        category: payload.category as ExpenseCategory,
-        amount: payload.amount,
-        dueDate: payload.date,
-        paidDate: payload.status === 'PAGO' ? payload.date : undefined,
-        paymentMethod: payload.paymentMethod,
-        status: payload.status,
-        isPlanned: payload.isPlanned,
-        isFixed: payload.isFixed,
-        goalId: linkedGoalId,
-        goalMovementId: linkedMovId,
-        ...(payload.notes ? { notes: payload.notes } : {}),
-      };
+      const nextGoals = syncGoalsWithExpense(withMonth.goals, expense);
 
-      const nextGoals = syncGoalsWithExpense(withMonth.goals, item);
-
-      return {
-        ...withMonth,
-        goals: nextGoals,
-        months: {
-          ...withMonth.months,
-          [targetMonthKey]: {
-            ...monthRec,
-            expenses: [...monthRec.expenses, item],
+      return applyRecurrenceChanges(
+        {
+          ...withMonth,
+          goals: nextGoals,
+          months: {
+            ...withMonth.months,
+            [targetMonthKey]: {
+              ...monthRec,
+              expenses: [...monthRec.expenses, expense],
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession) {
-      persistCloud(
+      persistWithRecurrence(
         `Adicionar ${payload.description}`,
         () =>
           syncApiRequest('/api/data/transactions', 'POST', {
@@ -1198,11 +1302,13 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             status: payload.status,
             isPlanned: payload.isPlanned,
             isFixed: payload.kind === 'EXPENSE' ? payload.isFixed : false,
+            fixedBillKey: payload.kind === 'EXPENSE' ? expense.fixedBillId : undefined,
             goalId: linkedGoalId ?? null,
             goalMovementId: linkedMovId ?? null,
             notes: payload.notes ?? null,
           }),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
       );
     }
   };
@@ -1304,18 +1410,26 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
   const updateTransaction = (
     kind: 'INCOME' | 'EXPENSE',
     id: string,
-    updates: {
-      amount: number;
-      date: string;
-      isPlanned: boolean;
-      description?: string;
-      category?: IncomeCategory | ExpenseCategory;
-      isFixed?: boolean;
-      goalId?: string;
-      notes?: string;
-    },
+    updates: TransactionUpdates,
+    scope: RecurrenceScope = 'single',
   ) => {
     const prevSnapshot = financeData;
+    const currentExpense =
+      kind === 'EXPENSE'
+        ? financeData.months[selectedMonthKey]?.expenses.find((exp) => exp.id === id)
+        : undefined;
+    const recurrenceEdit = currentExpense
+      ? planExpenseEdit(
+          financeData,
+          currentExpense,
+          applyExpenseUpdates(currentExpense, updates),
+          scope,
+          recurrenceContext(),
+        )
+      : undefined;
+    const recurrence = recurrenceEdit?.changes ?? EMPTY_RECURRENCE_CHANGES;
+    const nextFixedBillId = recurrenceEdit?.after.fixedBillId;
+
     mutateFinance('Editar lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1334,6 +1448,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
                       amount: updates.amount,
                       date: updates.date,
                       isPlanned: updates.isPlanned,
+                      paymentMethod: updates.paymentMethod ?? inc.paymentMethod,
                       description:
                         updates.description !== undefined &&
                         updates.description.trim()
@@ -1364,26 +1479,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           ? (exp.goalMovementId ?? (isCloudSession ? makeCloudUuid() : `mov-tx-${exp.id}`))
           : undefined;
         const nextExp: ExpenseItem = {
-          ...exp,
-          description:
-            updates.description !== undefined && updates.description.trim()
-              ? updates.description.trim()
-              : exp.description,
-          category:
-            updates.category !== undefined
-              ? (updates.category as ExpenseCategory)
-              : exp.category,
-          isFixed:
-            updates.isFixed !== undefined ? updates.isFixed : exp.isFixed,
-          amount: updates.amount,
-          dueDate: updates.date,
-          paidDate: exp.status === 'PAGO' ? updates.date : exp.paidDate,
-          isPlanned: updates.isPlanned,
+          ...applyExpenseUpdates(exp, updates),
+          fixedBillId: nextFixedBillId ?? exp.fixedBillId,
           goalId: nextGoalId,
           goalMovementId: nextMovId,
-          ...(updates.notes !== undefined
-            ? { notes: updates.notes || undefined }
-            : {}),
         };
         updatedExpense = nextExp;
         return nextExp;
@@ -1396,21 +1495,24 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           })
         : prev.goals;
 
-      return {
-        ...prev,
-        goals: nextGoals,
-        months: {
-          ...prev.months,
-          [selectedMonthKey]: {
-            ...monthRec,
-            expenses: nextExpenses,
+      return applyRecurrenceChanges(
+        {
+          ...prev,
+          goals: nextGoals,
+          months: {
+            ...prev.months,
+            [selectedMonthKey]: {
+              ...monthRec,
+              expenses: nextExpenses,
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession && isUuidString(id)) {
-      persistCloud(
+      persistWithRecurrence(
         'Editar lançamento',
         () =>
           syncApiRequest('/api/data/transactions', 'PATCH', {
@@ -1420,17 +1522,37 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
             isPlanned: updates.isPlanned,
             ...(updates.description !== undefined ? { description: updates.description } : {}),
             ...(updates.category !== undefined ? { category: updates.category } : {}),
+            ...(updates.paymentMethod !== undefined
+              ? { paymentMethod: updates.paymentMethod }
+              : {}),
             ...(updates.isFixed !== undefined ? { isFixed: updates.isFixed } : {}),
+            ...(nextFixedBillId !== currentExpense?.fixedBillId
+              ? { fixedBillKey: nextFixedBillId }
+              : {}),
             ...(updates.goalId !== undefined ? { goalId: updates.goalId || null } : {}),
             ...(updates.notes !== undefined ? { notes: updates.notes || null } : {}),
           }),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
       );
     }
   };
 
-  const deleteTransaction = (kind: 'INCOME' | 'EXPENSE', id: string) => {
+  const deleteTransaction = (
+    kind: 'INCOME' | 'EXPENSE',
+    id: string,
+    scope: RecurrenceScope = 'single',
+  ) => {
     const prevSnapshot = financeData;
+    const currentExpense =
+      kind === 'EXPENSE'
+        ? financeData.months[selectedMonthKey]?.expenses.find((exp) => exp.id === id)
+        : undefined;
+    const recurrence =
+      scope === 'forward' && currentExpense?.isFixed
+        ? planForwardDelete(financeData, currentExpense)
+        : EMPTY_RECURRENCE_CHANGES;
+
     mutateFinance('Excluir lançamento', (prev) => {
       const monthRec = prev.months[selectedMonthKey];
       if (!monthRec) return prev;
@@ -1443,31 +1565,35 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
         ? syncGoalsWithExpense(prev.goals, targetExpense, { remove: true })
         : prev.goals;
 
-      return {
-        ...prev,
-        goals: nextGoals,
-        months: {
-          ...prev.months,
-          [selectedMonthKey]: {
-            ...monthRec,
-            incomes:
-              kind === 'INCOME'
-                ? monthRec.incomes.filter((inc) => inc.id !== id)
-                : monthRec.incomes,
-            expenses:
-              kind === 'EXPENSE'
-                ? monthRec.expenses.filter((exp) => exp.id !== id)
-                : monthRec.expenses,
+      return applyRecurrenceChanges(
+        {
+          ...prev,
+          goals: nextGoals,
+          months: {
+            ...prev.months,
+            [selectedMonthKey]: {
+              ...monthRec,
+              incomes:
+                kind === 'INCOME'
+                  ? monthRec.incomes.filter((inc) => inc.id !== id)
+                  : monthRec.incomes,
+              expenses:
+                kind === 'EXPENSE'
+                  ? monthRec.expenses.filter((exp) => exp.id !== id)
+                  : monthRec.expenses,
+            },
           },
         },
-      };
+        recurrence,
+      );
     });
 
     if (isCloudSession && isUuidString(id)) {
-      persistCloud(
+      persistWithRecurrence(
         'Excluir lançamento',
         () => syncApiRequest(`/api/data/transactions?id=${encodeURIComponent(id)}`, 'DELETE'),
-        () => setFinanceData(prevSnapshot),
+        recurrence,
+        prevSnapshot,
       );
     }
   };
