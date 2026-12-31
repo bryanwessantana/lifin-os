@@ -16,7 +16,7 @@ O repositório adota três branches permanentes correspondentes aos ambientes de
    - Execute os testes manuais do checklist de homologação no ambiente `preview`.
 3. **Promoção para Produção (`preview` → `main`)**:
    - Após validação em `preview`, abra um Pull Request de `preview` para `main`.
-   - Após o merge em `main`, crie uma **tag semântica** (ex.: `v1.0.0`) e publique a correspondente **GitHub Release**.
+   - Após o merge em `main`, crie uma **tag semântica** (ex.: `v0.2.2` / `v1.0.0`) e publique a correspondente **GitHub Release**.
 
 - **Commits**: preferir mensagens claras no padrão *Conventional Commits* (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`).
 
@@ -56,13 +56,15 @@ Além disso, o `.github/dependabot.yml` verifica semanalmente atualizações de 
 Antes de promover `dev` → `preview` ou `preview` → `main`:
 
 - [ ] Pipeline de CI verde (`tsc --noEmit`, `lint`, `test`, `build`).
-- [ ] Nenhum arquivo sensível (`.env*`, `*.xlsx`, `*backup*.json`) presente no diff.
-- [ ] Testes manuais nas rotas críticas (em `preview`):
-  - [ ] `/apresentacao` e `/planos` carregam sem erros no console.
-  - [ ] `/login` entra em Modo Local/Demo corretamente e `AuthGuard` protege `/(app)`.
-  - [ ] `/financeiro`: criação de lançamento, meta e importação `.xlsx` via Web Worker (incluindo arquivo inválido/acima de 10 MB).
-  - [ ] `/rotina` e `/performance`: marcação de hábitos/tarefas e cálculo de aderência.
-  - [ ] `/configuracoes`: exportação e importação de backup `.json` e troca de plano/add-on `aiCopilot`.
-  - [ ] Copiloto IA: geração de prévia, confirmação e *Undo* funcionando sem erros.
-- [ ] Verificar cabeçalhos HTTP de segurança em ambiente publicado (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
+- [ ] Migrations/schema Drizzle sincronizados com o banco Neon do ambiente alvo (`npm run db:push` ou `npm run db:migrate`).
+- [ ] Nenhum arquivo sensível (`.env*`, `*.xlsx`, `*.csv`, `*.ofx`, `*backup*.json`) presente no diff.
+- [ ] Testes manuais nas rotas críticas (em `preview`, desktop e mobile `360px–430px`):
+  - [ ] Site público (`/`, `/planos`, `/sobre`, `/termos`, `/privacidade`): carregamento limpo, navegação por âncoras, alternador CPF/CNPJ e contato Enterprise.
+  - [ ] `/login`: fluxo OAuth real (Google / Microsoft 365), callback sem erro de `state`/PKCE e redirecionamento para `/home`.
+  - [ ] `/home`: hidratação do Neon sem flash de `R$ 0,00`, `MonthSelector` e `CommandPalette` (inclusive com teclado mobile aberto).
+  - [ ] `/finances` e `/goals`: lançamentos, filtros mobile, centros de custo (Business), metas com CDB/% CDI e importação `.xlsx` via Web Worker.
+  - [ ] `/routine`, `/routine/schedule`, `/routine/plans` e `/performance`: tarefas, hábitos, grade horária, Roadmap Visual e evolução `Q1–Q4`.
+  - [ ] `/assistant`: chat com contexto real do Neon, gravação de voz (Whisper), comportamento de `supportsVision` para imagens e prévia → confirmação → Desfazer.
+  - [ ] `/settings/*`: troca/remoção persistente de foto de perfil, troca de idioma (`PT-BR`/`EN`), importação `.ofx`/`.csv` (`/settings/banks`), gestão de equipe (`/settings/team`), integrações Google/Microsoft com renovação em lote (`/settings/integrations`), IA BYOK (`/settings/ai`), checkout/código Beta (`/settings/plan`) e fluxo de exclusão permanente (`DELETE /api/account`).
+- [ ] Verificar cabeçalhos HTTP de segurança em ambiente publicado (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) e instalação PWA (iOS/Android).
 - [ ] Após merge em `main`: criar tag semântica e publicar GitHub Release.

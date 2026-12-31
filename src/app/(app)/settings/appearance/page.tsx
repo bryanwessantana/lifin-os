@@ -117,6 +117,31 @@ export default function ConfiguracoesAparenciaPage() {
   } = useLifeOs();
 
   const lang = accountProfile.language;
+  const isEn = lang === 'en';
+  const widgetLabels = isEn
+    ? [
+        {
+          id: 'budgetHealth' as DashboardWidgetId,
+          label: 'Budget Health',
+          description: 'Shows how much of your income is committed this month.',
+        },
+        {
+          id: 'paymentMethods' as DashboardWidgetId,
+          label: 'Payment Methods',
+          description: 'Spending breakdown across Pix, Debit, Credit, and benefits.',
+        },
+        {
+          id: 'categoryAllocation' as DashboardWidgetId,
+          label: 'Category Allocation',
+          description: 'Top expense categories in the selected period.',
+        },
+        {
+          id: 'annualEvolution' as DashboardWidgetId,
+          label: 'Annual Evolution (Jan–Dec)',
+          description: 'Monthly comparison of income, expenses, and surplus.',
+        },
+      ]
+    : WIDGET_LABELS;
   const seriesColors = {
     ...DEFAULT_SERIES_COLORS,
     ...(dashboardConfig.seriesColors ?? {}),
@@ -193,7 +218,11 @@ export default function ConfiguracoesAparenciaPage() {
         <CardHeader
           icon={<Palette />}
           title={t(lang, 'settings.tab.appearance')}
-          description="Personalize tema, densidade global do workspace e como os dados são exibidos."
+          description={
+            isEn
+              ? 'Customize theme, global workspace density, and how your charts are displayed.'
+              : 'Personalize tema, densidade global do workspace e como os dados são exibidos.'
+          }
           actions={
             <Button
               variant="outline"
@@ -210,17 +239,21 @@ export default function ConfiguracoesAparenciaPage() {
           {/* Tema */}
           <div className="grid grid-cols-1 gap-3 px-[var(--space-card)] py-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-center sm:gap-6">
             <div>
-              <p className="text-sm font-medium text-[var(--text-primary)]">Tema da interface</p>
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {isEn ? 'Interface theme' : 'Tema da interface'}
+              </p>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                Escolha entre Claro editorial, Escuro discreto ou automático do sistema.
+                {isEn
+                  ? 'Choose editorial Light, subtle Dark, or follow your system preference.'
+                  : 'Escolha entre Claro editorial, Escuro discreto ou automático do sistema.'}
               </p>
             </div>
             <div className="grid max-w-md grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'light', label: 'Claro', Icon: Sun },
-                  { id: 'dark', label: 'Escuro', Icon: Moon },
-                  { id: 'system', label: 'Sistema', Icon: Monitor },
+                  { id: 'light', label: isEn ? 'Light' : 'Claro', Icon: Sun },
+                  { id: 'dark', label: isEn ? 'Dark' : 'Escuro', Icon: Moon },
+                  { id: 'system', label: isEn ? 'System' : 'Sistema', Icon: Monitor },
                 ] as const
               ).map((item) => {
                 const active = theme === item.id;
@@ -249,17 +282,19 @@ export default function ConfiguracoesAparenciaPage() {
           <div className="grid grid-cols-1 gap-3 px-[var(--space-card)] py-5 sm:grid-cols-[minmax(0,240px)_1fr] sm:items-center sm:gap-6">
             <div>
               <p className="text-sm font-medium text-[var(--text-primary)]">
-                Densidade da interface
+                {isEn ? 'Interface density' : 'Densidade da interface'}
               </p>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                Ajusta globalmente o padding de cards, tabelas, altura de linhas e espaçamentos.
+                {isEn
+                  ? 'Globally adjusts card padding, table rows, and spacing.'
+                  : 'Ajusta globalmente o padding de cards, tabelas, altura de linhas e espaçamentos.'}
               </p>
             </div>
             <div className="grid max-w-sm grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'comfortable', label: 'Confortável' },
-                  { id: 'compact', label: 'Compacto' },
+                  { id: 'comfortable', label: isEn ? 'Comfortable' : 'Confortável' },
+                  { id: 'compact', label: isEn ? 'Compact' : 'Compacto' },
                 ] as const
               ).map((d) => {
                 const active = density === d.id;
@@ -287,11 +322,15 @@ export default function ConfiguracoesAparenciaPage() {
 
       <Card>
         <CardHeader
-          title="Widgets da Visão Geral"
-          description="Ative ou oculte os blocos exibidos no painel principal."
+          title={isEn ? 'Overview Widgets' : 'Widgets da Visão Geral'}
+          description={
+            isEn
+              ? 'Show or hide the blocks displayed on your main dashboard.'
+              : 'Ative ou oculte os blocos exibidos no painel principal.'
+          }
         />
         <CardContent className="divide-y divide-[var(--border-subtle)] p-0">
-          {WIDGET_LABELS.map((w) => (
+          {widgetLabels.map((w) => (
             <div
               key={w.id}
               className="flex items-center justify-between gap-4 px-[var(--space-card)] py-4"

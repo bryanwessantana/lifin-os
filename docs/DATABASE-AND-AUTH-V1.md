@@ -1,6 +1,8 @@
 # Banco de Dados, Autenticação OAuth e Migração — LiFin OS v1
 
-Este documento define a fundação técnica para a transição do **LiFin OS** da fase atual (*Local Production-Ready* em `localStorage`) para a **v1 multi-usuário em produção** com **PostgreSQL + Drizzle ORM**, autenticação OAuth 2.0 real (sem senha própria), sessões `httpOnly`, criptografia de tokens de integração e migração assistida a partir do backup `.json` local.
+> **Status na v0.2.x (Implementado):** a fundação descrita neste documento já está ativa em produção com **PostgreSQL (Neon) + Drizzle ORM** (`src/db/schema.ts`), sessões `httpOnly` + OAuth 2.0/PKCE (`Google` e `Microsoft 365`), cifragem `AES-256-GCM` em `integration_connections` (incluindo reconexão em lote Google e chaves BYOK de IA com suporte condicional a visão), **Multi-Workspace CPF/CNPJ** (`workspaces`, `workspace_members`, `workspace_invites`), `bank_connections`, `beta_invite_codes`, camada **Ports & Adapters** (`src/lib/providers/` para Billing, E-mail e Banking) e exclusão permanente self-service via **`DELETE /api/account`**. O conteúdo abaixo permanece como referência detalhada de modelagem e fluxos.
+
+Este documento define a fundação técnica para a transição do **LiFin OS** da fase local (`localStorage`) para a **v1 multi-usuário em produção** com **PostgreSQL + Drizzle ORM**, autenticação OAuth 2.0 real (sem senha própria), sessões `httpOnly`, criptografia de tokens de integração e migração assistida a partir do backup `.json` local.
 
 ---
 

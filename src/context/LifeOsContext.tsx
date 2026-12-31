@@ -675,6 +675,7 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
           displayName: serverSession.user!.displayName,
           avatarInitials: serverSession.user!.avatarInitials,
           avatarUrl: serverSession.user!.avatarUrl ?? undefined,
+          avatarDataUrl: undefined,
         }));
         setSelectedMonthKeyState(currentMonth);
         setWeekStartDateState(currentWeek);
@@ -3205,8 +3206,10 @@ export function LifeOsProvider({ children }: { children: ReactNode }) {
       if (updates.language !== undefined) {
         cloudPatch.language = updates.language;
       }
-      if (updates.avatarUrl !== undefined) {
-        cloudPatch.avatarUrl = updates.avatarUrl ?? null;
+      const hasAvatarUpdate = 'avatarDataUrl' in updates || 'avatarUrl' in updates;
+      if (hasAvatarUpdate) {
+        const nextAvatar = updates.avatarDataUrl ?? updates.avatarUrl ?? null;
+        cloudPatch.avatarUrl = nextAvatar;
       }
       if (Object.keys(cloudPatch).length > 0) {
         persistCloud(

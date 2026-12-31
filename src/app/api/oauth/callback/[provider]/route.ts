@@ -152,72 +152,63 @@ async function handle(request: NextRequest, rawProvider: string, params: URLSear
       return redirectToLoginError(request, provider, 'invalid_state');
     }
 
-    const integrationId = tx.integrationId;
-    if (
-      !integrationId ||
-      !PRODUCTIVITY_INTEGRATION_IDS.has(integrationId as ProductivityIntegrationId) ||
-      (provider !== 'google' && provider !== 'microsoft')
-    ) {
+    const rawTargets =
+      Array.isArray(tx.integrationIds) && tx.integrationIds.length > 0
+        ? tx.integrationIds
+        : tx.integrationId
+          ? [tx.integrationId]
+          : [];
+    const targetIds = rawTargets.filter((id): id is ProductivityIntegrationId =>
+      PRODUCTIVITY_INTEGRATION_IDS.has(id as ProductivityIntegrationId),
+    );
+
+    if (targetIds.length === 0 || (provider !== 'google' && provider !== 'microsoft')) {
       return redirectToIntegrationResult(request, {
-        integration: integrationId,
+        integration: tx.integrationId,
         error: 'unsupported_integration',
       });
     }
 
     if (!process.env.TOKEN_ENCRYPTION_KEY?.trim() || !profile.accessToken) {
       return redirectToIntegrationResult(request, {
-        integration: integrationId,
+        integration: targetIds.length > 1 ? 'all' : targetIds[0],
         error: 'encryption_not_configured',
       });
     }
 
-    const { grantedScopeIds, status } = mapProviderScopesToGrantedIds(
-      integrationId as ProductivityIntegrationId,
-      provider,
-      profile.grantedProviderScopes,
-      tx.requestedScopes,
-    );
-
-    const aad = `${activeSession.userId}:${integrationId}`;
-    const accessEnv = encryptSecretEnvelope(profile.accessToken, { aad });
-    const refreshEncrypted = profile.refreshToken
-      ? encryptSecret(profile.refreshToken, { aad })
-      : null;
     const expiresAt = profile.expiresInSeconds
       ? new Date(now.getTime() + profile.expiresInSeconds * 1000)
       : new Date(now.getTime() + 60 * 60 * 1000);
 
-    await db
-      .insert(integrationConnections)
-      .values({
-        userId: activeSession.userId,
-        integrationId,
-        providerId: provider,
-        status,
-        accountEmail: profile.email,
-        requestedScopes: tx.requestedScopes,
-        grantedScopes: grantedScopeIds,
-        accessTokenEnc: accessEnv.ciphertext,
-        refreshTokenEnc: refreshEncrypted,
-        encryptionIv: accessEnv.iv,
-        encryptionAuthTag: accessEnv.authTag,
-        encryptionKeyVersion: accessEnv.version,
-        connectedAt: now,
-        expiresAt,
-        revokedAt: null,
-        lastError: status === 'error' ? 'Nenhuma permissão necessária foi concedida.' : null,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [integrationConnections.userId, integrationConnections.integrationId],
-        set: {
+    for (const targetId of targetIds) {
+      const requestedForTarget =
+        tx.requestedScopesByIntegration?.[targetId] ?? tx.requestedScopes;
+
+      const { grantedScopeIds, status } = mapProviderScopesToGrantedIds(
+        targetId,
+        provider,
+        profile.grantedProviderScopes,
+        requestedForTarget,
+      );
+
+      const aad = `${activeSession.userId}:${targetId}`;
+      const accessEnv = encryptSecretEnvelope(profile.accessToken, { aad });
+      const refreshEncrypted = profile.refreshToken
+        ? encryptSecret(profile.refreshToken, { aad })
+        : null;
+
+      await db
+        .insert(integrationConnections)
+        .values({
+          userId: activeSession.userId,
+          integrationId: targetId,
           providerId: provider,
           status,
           accountEmail: profile.email,
-          requestedScopes: tx.requestedScopes,
+          requestedScopes: requestedForTarget,
           grantedScopes: grantedScopeIds,
           accessTokenEnc: accessEnv.ciphertext,
-          ...(refreshEncrypted ? { refreshTokenEnc: refreshEncrypted } : {}),
+          refreshTokenEnc: refreshEncrypted,
           encryptionIv: accessEnv.iv,
           encryptionAuthTag: accessEnv.authTag,
           encryptionKeyVersion: accessEnv.version,
@@ -226,10 +217,32 @@ async function handle(request: NextRequest, rawProvider: string, params: URLSear
           revokedAt: null,
           lastError: status === 'error' ? 'Nenhuma permissão necessária foi concedida.' : null,
           updatedAt: now,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: [integrationConnections.userId, integrationConnections.integrationId],
+          set: {
+            providerId: provider,
+            status,
+            accountEmail: profile.email,
+            requestedScopes: requestedForTarget,
+            grantedScopes: grantedScopeIds,
+            accessTokenEnc: accessEnv.ciphertext,
+            ...(refreshEncrypted ? { refreshTokenEnc: refreshEncrypted } : {}),
+            encryptionIv: accessEnv.iv,
+            encryptionAuthTag: accessEnv.authTag,
+            encryptionKeyVersion: accessEnv.version,
+            connectedAt: now,
+            expiresAt,
+            revokedAt: null,
+            lastError: status === 'error' ? 'Nenhuma permissão necessária foi concedida.' : null,
+            updatedAt: now,
+          },
+        });
+    }
 
-    return redirectToIntegrationResult(request, { connected: integrationId });
+    return redirectToIntegrationResult(request, {
+      connected: targetIds.length > 1 ? 'all' : targetIds[0],
+    });
   }
 
   const safeAvatarUrl = isSafeAvatarSrc(profile.avatarUrl) ? profile.avatarUrl : null;

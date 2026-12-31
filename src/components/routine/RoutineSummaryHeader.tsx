@@ -25,6 +25,7 @@ export function RoutineWeekControls({
   onResetRoutine,
 }: RoutineWeekControlsProps) {
   const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const weekRangeLabel = formatWeekRangeLabel(weekStartDate, accountProfile.language);
 
   return (
@@ -37,17 +38,21 @@ export function RoutineWeekControls({
           value={weekStartDate}
           displayValue={weekRangeLabel}
           onChange={onChangeWeekStartDate}
-          ariaLabel="Intervalo da semana — clique para trocar de semana"
+          ariaLabel={
+            isEn
+              ? 'Week range — click to switch week'
+              : 'Intervalo da semana — clique para trocar de semana'
+          }
         />
       </div>
       <Button
         variant="outline"
         size="sm"
         onClick={onResetRoutine}
-        title="Restaurar rotina padrão"
+        title={isEn ? 'Restore default routine' : 'Restaurar rotina padrão'}
         icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
       >
-        Restaurar
+        {isEn ? 'Restore' : 'Restaurar'}
       </Button>
     </div>
   );
@@ -68,32 +73,47 @@ export function RoutineSummaryHeader({
   totalHabits,
   showKpis = true,
 }: RoutineSummaryHeaderProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
+
   if (!showKpis) return null;
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
       <StatTile
-        label="Tarefas da Semana"
+        label={isEn ? 'Weekly Tasks' : 'Tarefas da Semana'}
         value={formatPercent(metrics.weeklyTasksPercent)}
         tone="cyan"
         icon={<CheckCircle2 />}
-        hint={`${completedWeeklyTasks} de ${totalWeeklyTasks} ${totalWeeklyTasks === 1 ? 'concluída' : 'concluídas'}`}
+        hint={
+          isEn
+            ? `${completedWeeklyTasks} of ${totalWeeklyTasks} completed`
+            : `${completedWeeklyTasks} de ${totalWeeklyTasks} ${totalWeeklyTasks === 1 ? 'concluída' : 'concluídas'}`
+        }
       />
 
       <StatTile
-        label="Hábitos (Média)"
+        label={isEn ? 'Habits (Avg)' : 'Hábitos (Média)'}
         value={formatPercent(metrics.dailyTasksAveragePercent)}
         tone="emerald"
         icon={<Flame />}
-        hint={`${totalHabits} ${totalHabits === 1 ? 'hábito acompanhado' : 'hábitos acompanhados'}`}
+        hint={
+          isEn
+            ? `${totalHabits} ${totalHabits === 1 ? 'habit tracked' : 'habits tracked'}`
+            : `${totalHabits} ${totalHabits === 1 ? 'hábito acompanhado' : 'hábitos acompanhados'}`
+        }
       />
 
       <StatTile
-        label="Índice Combinado"
+        label={isEn ? 'Combined Index' : 'Índice Combinado'}
         value={formatPercent(metrics.combinedIndex)}
         tone="neutral"
         icon={<Sparkles />}
-        hint="Média ponderada de tarefas + hábitos"
+        hint={
+          isEn
+            ? 'Weighted average of tasks + habits'
+            : 'Média ponderada de tarefas + hábitos'
+        }
       />
     </div>
   );

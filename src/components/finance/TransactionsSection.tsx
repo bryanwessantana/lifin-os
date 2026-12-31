@@ -870,50 +870,66 @@ export function TransactionsSection({
           <Tabs
             value={typeFilter}
             onValueChange={(v) => setTypeFilter(v as TypeFilter)}
-            className="space-y-0"
+            className="w-full space-y-0 lg:w-auto"
           >
-            <TabsList aria-label="Filtrar por tipo de lançamento" className="flex-wrap">
-              <TabsTrigger value="TODOS">Todos</TabsTrigger>
-              <TabsTrigger value="ENTRADAS">Entradas</TabsTrigger>
-              <TabsTrigger value="SAIDAS">Saídas</TabsTrigger>
-              <TabsTrigger value="FIXAS">Contas Fixas</TabsTrigger>
+            <TabsList
+              aria-label="Filtrar por tipo de lançamento"
+              className="flex w-full items-center justify-between gap-0.5 sm:inline-flex sm:w-auto sm:justify-start"
+            >
+              <TabsTrigger value="TODOS" className="flex-1 justify-center px-2 text-xs sm:flex-none sm:px-3">
+                Todos
+              </TabsTrigger>
+              <TabsTrigger value="ENTRADAS" className="flex-1 justify-center px-2 text-xs sm:flex-none sm:px-3">
+                Entradas
+              </TabsTrigger>
+              <TabsTrigger value="SAIDAS" className="flex-1 justify-center px-2 text-xs sm:flex-none sm:px-3">
+                Saídas
+              </TabsTrigger>
+              <TabsTrigger value="FIXAS" className="flex-1 justify-center whitespace-nowrap px-2 text-xs sm:flex-none sm:px-3">
+                Contas Fixas
+              </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-36">
-              <Select
-                aria-label="Filtrar por status"
-                selectSize="sm"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              >
-                <option value="TODOS">Status: Todos</option>
-                <option value="PAGO">Pago</option>
-                <option value="PENDENTE">Pendente</option>
-              </Select>
-            </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+              <div className="min-w-0 w-full sm:w-40">
+                <Select
+                  aria-label="Filtrar por status"
+                  selectSize="sm"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                  className="w-full min-w-0 truncate pl-2.5 pr-7 text-xs"
+                >
+                  <option value="TODOS">Status: Todos</option>
+                  <option value="PAGO">Pago</option>
+                  <option value="PENDENTE">Pendente</option>
+                </Select>
+              </div>
 
-            <div className="w-44">
-              <Select
-                aria-label="Filtrar por planejamento"
-                selectSize="sm"
-                value={plannedFilter}
-                onChange={(e) => setPlannedFilter(e.target.value as PlannedFilter)}
-              >
-                <option value="TODOS">Planejamento: Todos</option>
-                <option value="PLANEJADO">Planejado</option>
-                <option value="NAO_PLANEJADO">Não planejado</option>
-              </Select>
+              <div className="min-w-0 w-full sm:w-48">
+                <Select
+                  aria-label="Filtrar por planejamento"
+                  selectSize="sm"
+                  value={plannedFilter}
+                  onChange={(e) => setPlannedFilter(e.target.value as PlannedFilter)}
+                  className="w-full min-w-0 truncate pl-2.5 pr-7 text-xs"
+                >
+                  <option value="TODOS">Planejamento: Todos</option>
+                  <option value="PLANEJADO">Planejado</option>
+                  <option value="NAO_PLANEJADO">Não planejado</option>
+                </Select>
+              </div>
             </div>
 
             {isBusinessWorkspace && (
-              <div className="w-44">
+              <div className="w-full sm:w-44">
                 <Select
                   aria-label="Filtrar por centro de custo"
                   selectSize="sm"
                   value={costCenterFilter}
                   onChange={(e) => setCostCenterFilter(e.target.value)}
+                  className="w-full min-w-0 truncate pl-2.5 pr-7 text-xs"
                 >
                   <option value="TODOS">Centro de custo: Todos</option>
                   <option value="__NONE__">Sem centro de custo</option>

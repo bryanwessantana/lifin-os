@@ -40,6 +40,7 @@ export interface SafeIntegrationConnectionDto {
   grantedScopes: string[];
   connectedAt: string | null;
   expiresAt: string | null;
+  hasRefreshToken: boolean;
   lastError: string | null;
 }
 
@@ -68,6 +69,7 @@ export function serializeIntegrationConnection(
     grantedScopes: Array.isArray(row.grantedScopes) ? [...row.grantedScopes] : [],
     connectedAt: toIsoOrNull(row.connectedAt),
     expiresAt: toIsoOrNull(row.expiresAt),
+    hasRefreshToken: Boolean(row.refreshTokenEnc),
     lastError: row.lastError ?? null,
   };
 }
@@ -103,6 +105,42 @@ export function mapIntegrationScopesToProvider(
   return {
     requestedScopeIds,
     providerScopes: [...new Set([...baseScopes, ...mapped])],
+  };
+}
+
+/**
+ * Combina escopos de múltiplas integrações (ex.: Calendar + Gmail + Tasks)
+ * para renovação/conexão em lote em um único fluxo OAuth incremental.
+ */
+export function mapBatchIntegrationScopesToProvider(
+  integrationIds: ProductivityIntegrationId[],
+  providerId: ProductivityProviderId,
+  existingScopesByIntegration?: Partial<Record<ProductivityIntegrationId, string[]>>,
+): {
+  requestedScopesByIntegration: Record<ProductivityIntegrationId, string[]>;
+  allRequestedScopeIds: string[];
+  providerScopes: string[];
+} {
+  const requestedScopesByIntegration = {} as Record<ProductivityIntegrationId, string[]>;
+  const allRequestedScopeIds: string[] = [];
+  const providerScopes: string[] = [];
+
+  for (const id of integrationIds) {
+    const existing = existingScopesByIntegration?.[id];
+    const targetScopes =
+      existing && existing.length > 0
+        ? existing
+        : getIntegrationDef(id).scopes.map((s) => s.id);
+    const mapped = mapIntegrationScopesToProvider(id, providerId, targetScopes);
+    requestedScopesByIntegration[id] = mapped.requestedScopeIds;
+    allRequestedScopeIds.push(...mapped.requestedScopeIds);
+    providerScopes.push(...mapped.providerScopes);
+  }
+
+  return {
+    requestedScopesByIntegration,
+    allRequestedScopeIds: [...new Set(allRequestedScopeIds)],
+    providerScopes: [...new Set(providerScopes)],
   };
 }
 

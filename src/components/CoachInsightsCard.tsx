@@ -64,7 +64,7 @@ export function CoachInsightsCard({ insights }: { insights: CoachInsight[] }) {
       >
         <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
           <Lightbulb className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-          Coach de Regras Locais
+          {lang === 'en' ? 'Local Rules Coach' : 'Coach de Regras Locais'}
         </h2>
         <span className="flex items-center gap-2">
           <span className="rounded-full bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
