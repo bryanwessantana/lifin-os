@@ -1888,7 +1888,7 @@ export function AssistantChatWorkspace() {
     : null;
 
   return (
-    <div className="flex h-[calc(100dvh-4rem-4.25rem-env(safe-area-inset-bottom))] w-full overflow-hidden md:h-[calc(100dvh-4rem)] animate-fade-in">
+    <div className="flex h-[calc(100dvh-4rem-env(safe-area-inset-top)-4.25rem-env(safe-area-inset-bottom))] w-full overflow-hidden md:h-[calc(100dvh-4rem-env(safe-area-inset-top))] animate-fade-in">
       {/* Menu ⋮ em portal (nunca corta na sidebar rolável) */}
       {openMenu &&
         activeMenuConv &&
@@ -3314,7 +3314,7 @@ export function AssistantChatWorkspace() {
         </div>
 
         {/* Compositor fixo na parte inferior (Imagem + Voz + Texto) */}
-        <div className="relative z-10 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-3 py-3 backdrop-blur-md sm:px-6 lg:px-8">
+        <div className="relative z-10 shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-6 md:pb-3 lg:px-8">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -3534,7 +3534,7 @@ export function AssistantChatWorkspace() {
                   }
                 }}
                 placeholder="Pergunte ou registre algo..."
-                className="scrollbar-none max-h-32 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1.5 py-2 text-sm text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none"
+                className="scrollbar-none max-h-32 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1.5 py-2 text-base text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none md:text-sm"
               />
 
               {/* Botão de microfone (MediaRecorder -> Groq Whisper) */}

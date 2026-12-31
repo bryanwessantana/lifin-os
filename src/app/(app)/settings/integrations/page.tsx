@@ -173,6 +173,7 @@ function dtoToConnection(dto: SafeIntegrationConnectionDto): OAuthConnection {
     accountEmail: dto.accountEmail ?? undefined,
     connectedAt: dto.connectedAt ?? undefined,
     expiresAt: dto.expiresAt ?? undefined,
+    hasRefreshToken: Boolean(dto.hasRefreshToken),
     errorMessage: dto.lastError ?? undefined,
     simulated: false,
   };
@@ -207,7 +208,7 @@ export default function ConfiguracoesIntegracoesPage() {
   const [cloudConnections, setCloudConnections] = useState<
     Record<IntegrationId, OAuthConnection> | null
   >(null);
-  const [busyId, setBusyId] = useState<IntegrationId | 'all' | null>(null);
+  const [busyId, setBusyId] = useState<IntegrationId | 'all' | 'reconnect-all' | null>(null);
 
   // Lê retorno de callback (?connected=... ou ?integration_error=...) somente no cliente
   const queryString = useClientValue<string>(() => window.location.search, '');
@@ -321,6 +322,37 @@ export default function ConfiguracoesIntegracoesPage() {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleReconnectAllGoogle = () => {
+    if (!isCloudSession) {
+      const nowIso = new Date().toISOString();
+      const expIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      for (const def of productivityDefs) {
+        const allScopes = def.scopes.map((s) => s.id);
+        setIntegrationConnection(def.id, {
+          status: 'connected',
+          providerId: 'google',
+          requestedScopes: allScopes,
+          grantedScopes: allScopes,
+          accountEmail: authSession.email || 'usuario@gmail.com',
+          connectedAt: nowIso,
+          expiresAt: expIso,
+          hasRefreshToken: true,
+          simulated: true,
+        });
+      }
+      setFeedback({
+        id: 'global',
+        message: 'Google Calendar, Gmail e Google Tasks reconectados no modo local.',
+      });
+      return;
+    }
+
+    setBusyId('reconnect-all');
+    const connectUrl = new URL('/api/integrations/connect/all', window.location.origin);
+    connectUrl.searchParams.set('provider', 'google');
+    window.location.assign(connectUrl.toString());
   };
 
   const renderPrefs = (id: IntegrationId) => {
@@ -507,9 +539,10 @@ export default function ConfiguracoesIntegracoesPage() {
     const usable = isUsable(c, def.id);
     const missing = getMissingScopes(c);
     const isLinked = c.status === 'connected' || c.status === 'partial';
-    const expired = isHydrated && isConnectionExpired(c);
+    const hasAutoRenewal = Boolean(isLinked && c.hasRefreshToken);
+    const expired = isHydrated && !hasAutoRenewal && isConnectionExpired(c);
     const copy = getProviderDisplayCopy(def, authSession.provider, isCloudSession);
-    const isBusy = busyId === def.id || busyId === 'all';
+    const isBusy = busyId === def.id || busyId === 'all' || busyId === 'reconnect-all';
 
     return (
       <Card key={def.id} className="flex flex-col">
@@ -533,42 +566,49 @@ export default function ConfiguracoesIntegracoesPage() {
         />
         <CardContent className="flex flex-1 flex-col gap-4">
           {isLinked && c.providerId && (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--bg-elevated)] p-3">
-              <ProviderMark id={c.providerId} size="md" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                  {c.accountEmail || OAUTH_PROVIDERS[c.providerId].name}
-                </p>
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3 w-3" aria-hidden="true" />
-                    {c.connectedAt
-                      ? `Conectado em ${formatDateTimeBR(c.connectedAt, accountProfile.timezone)}`
-                      : 'Conectado'}
-                  </span>
-                  {c.expiresAt && (
-                    <span
-                      className={
-                        expired ? 'font-medium text-amber-700 dark:text-amber-300' : undefined
-                      }
-                    >
-                      · {expired ? 'Expirou em' : 'Expira em'}{' '}
-                      {formatDateTimeBR(c.expiresAt, accountProfile.timezone)}
-                    </span>
-                  )}
-                </p>
+            <div className="space-y-2 rounded-xl bg-[var(--bg-elevated)] p-3">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <ProviderMark id={c.providerId} size="md" />
+                  <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text-primary)]">
+                    {c.accountEmail || OAUTH_PROVIDERS[c.providerId].name}
+                  </p>
+                </div>
+                {c.simulated ? (
+                  <Badge tone="violet" className="shrink-0">
+                    <FlaskConical />
+                    Simulado
+                  </Badge>
+                ) : (
+                  <Badge tone="emerald" className="shrink-0">
+                    <ShieldCheck />
+                    Cifrado
+                  </Badge>
+                )}
               </div>
-              {c.simulated ? (
-                <Badge tone="violet">
-                  <FlaskConical />
-                  Simulado
-                </Badge>
-              ) : (
-                <Badge tone="emerald">
-                  <ShieldCheck />
-                  Cifrado
-                </Badge>
-              )}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  {c.connectedAt
+                    ? `Conectado em ${formatDateTimeBR(c.connectedAt, accountProfile.timezone)}`
+                    : 'Conectado'}
+                </span>
+                {hasAutoRenewal ? (
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                    · <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    Renovação automática ativa
+                  </span>
+                ) : c.expiresAt ? (
+                  <span
+                    className={
+                      expired ? 'font-medium text-amber-700 dark:text-amber-300' : undefined
+                    }
+                  >
+                    · {expired ? 'Expirou em' : 'Expira em'}{' '}
+                    {formatDateTimeBR(c.expiresAt, accountProfile.timezone)}
+                  </span>
+                ) : null}
+              </div>
             </div>
           )}
 
@@ -665,11 +705,12 @@ export default function ConfiguracoesIntegracoesPage() {
             </ul>
           )}
 
-          <div className="mt-auto flex flex-wrap gap-2 pt-1">
+          <div className="mt-auto flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
             {(c.status === 'disconnected' || c.status === 'error') && (
               <Button
                 variant="primary"
                 disabled={isBusy}
+                className="w-full justify-center sm:w-auto"
                 onClick={() => setDialogFor(def.id)}
                 icon={
                   c.status === 'error' ? (
@@ -687,6 +728,7 @@ export default function ConfiguracoesIntegracoesPage() {
                 <Button
                   variant="primary"
                   disabled={isBusy}
+                  className="w-full justify-center sm:w-auto"
                   onClick={() => setDialogFor(def.id)}
                   icon={<ShieldPlus className="h-4 w-4" />}
                 >
@@ -695,6 +737,7 @@ export default function ConfiguracoesIntegracoesPage() {
                 <Button
                   variant="outline"
                   disabled={isBusy}
+                  className="w-full justify-center sm:w-auto"
                   onClick={() => setIntegrationConnection(def.id, disconnect())}
                 >
                   Cancelar
@@ -706,6 +749,7 @@ export default function ConfiguracoesIntegracoesPage() {
                 <Button
                   variant={expired ? 'primary' : 'secondary'}
                   disabled={isBusy}
+                  className="w-full justify-center sm:w-auto"
                   onClick={() => setDialogFor(def.id)}
                   icon={
                     expired ? (
@@ -724,6 +768,7 @@ export default function ConfiguracoesIntegracoesPage() {
                 <Button
                   variant="danger"
                   disabled={isBusy}
+                  className="w-full justify-center sm:w-auto"
                   onClick={() => void handleDisconnectOne(def.id, copy.title)}
                   icon={
                     isBusy ? (
@@ -784,6 +829,7 @@ export default function ConfiguracoesIntegracoesPage() {
             <Button
               variant="outline"
               size="sm"
+              className="w-full justify-center sm:w-auto"
               onClick={() => void handleDisconnectAll()}
               disabled={busyId !== null || connectedCount === 0}
               icon={<Unplug className="h-4 w-4" />}
@@ -801,7 +847,9 @@ export default function ConfiguracoesIntegracoesPage() {
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            Integração concluída com sucesso e tokens armazenados de forma criptografada no servidor.
+            {callbackConnected === 'all'
+              ? 'Google Calendar, Gmail e Google Tasks reconectados em lote com renovação automática cifrada no servidor.'
+              : 'Integração concluída com sucesso e tokens armazenados de forma criptografada no servidor.'}
           </span>
         </div>
       )}
@@ -827,18 +875,38 @@ export default function ConfiguracoesIntegracoesPage() {
 
       {/* Seção 1: Integrações de Produtividade */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            Produtividade ·{' '}
-            {isCloudSession && authSession.provider === 'google'
-              ? 'Google Workspace'
-              : isCloudSession && authSession.provider === 'microsoft'
-                ? 'Microsoft 365'
-                : 'Calendário, E-mail e Tarefas'}
-          </h2>
-          <span className="text-[11px] text-[var(--text-muted)]">
-            Escopos mínimos por padrão · revogação imediata
-          </span>
+        <div className="flex flex-col gap-2.5 px-1 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Produtividade ·{' '}
+              {isCloudSession && authSession.provider === 'google'
+                ? 'Google Workspace'
+                : isCloudSession && authSession.provider === 'microsoft'
+                  ? 'Microsoft 365'
+                  : 'Calendário, E-mail e Tarefas'}
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Escopos mínimos por padrão · revogação imediata
+            </p>
+          </div>
+          {(!isCloudSession || authSession.provider !== 'microsoft') && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full justify-center sm:w-auto"
+              disabled={busyId !== null}
+              onClick={handleReconnectAllGoogle}
+              icon={
+                busyId === 'reconnect-all' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                )
+              }
+            >
+              Reconectar todas (Google)
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2 min-[1600px]:grid-cols-3">

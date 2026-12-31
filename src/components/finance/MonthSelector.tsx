@@ -15,9 +15,10 @@ import { getAvailableYears, getCurrentMonthKey } from '@/lib/dateUtils';
 import {
   buildMonthKey,
   getMonthDataStatus,
+  getMonthLabel,
   getMonthRecord,
+  getMonthShortName,
   MONTH_CODES,
-  MONTH_SHORT_NAMES,
   parseMonthKey,
   shiftMonthKey,
 } from '@/lib/months';
@@ -59,6 +60,7 @@ export function MonthSelector({
   const popoverPresence = useAnimatedPresence(isPickerOpen, 170);
 
   const currentRecord = getMonthRecord(financeData, selectedMonthKey);
+  const localizedMonthLabel = getMonthLabel(selectedMonthKey, lang);
   const currentStatus = getMonthDataStatus(financeData, selectedMonthKey);
   const isEmpty = currentStatus === 'empty';
   const currentRealMonthKey = isHydrated
@@ -117,12 +119,12 @@ export function MonthSelector({
       <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-[var(--shadow-card)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
         {/* Esquerda: seletor clicável único de Mês/Ano com setas discretas */}
         <div ref={pickerRef} className="relative flex min-w-0 flex-col gap-0.5">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between gap-1.5 sm:justify-start">
             <button
               type="button"
               onClick={() => setSelectedMonthKey(shiftMonthKey(selectedMonthKey, -1))}
-              aria-label="Mês anterior"
-              title="Mês anterior"
+              aria-label={isEn ? 'Previous month' : 'Mês anterior'}
+              title={isEn ? 'Previous month' : 'Mês anterior'}
               className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -133,15 +135,19 @@ export function MonthSelector({
               onClick={togglePicker}
               aria-expanded={isPickerOpen}
               aria-haspopup="dialog"
-              aria-label={`Selecionar mês e ano (${title ?? currentRecord.label})`}
-              className="group inline-flex min-h-[38px] min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1 text-left transition-colors hover:bg-[var(--bg-elevated)]"
+              aria-label={
+                isEn
+                  ? `Select month and year (${title ?? localizedMonthLabel})`
+                  : `Selecionar mês e ano (${title ?? localizedMonthLabel})`
+              }
+              className="group inline-flex min-h-[38px] min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-2.5 py-1 text-left transition-colors hover:bg-[var(--bg-elevated)]"
             >
               <CalendarDays
                 className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400"
                 aria-hidden="true"
               />
               <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
-                {title ?? currentRecord.label}
+                {title ?? localizedMonthLabel}
               </h1>
               <ChevronDown
                 className={cn(
@@ -155,8 +161,8 @@ export function MonthSelector({
             <button
               type="button"
               onClick={() => setSelectedMonthKey(shiftMonthKey(selectedMonthKey, 1))}
-              aria-label="Próximo mês"
-              title="Próximo mês"
+              aria-label={isEn ? 'Next month' : 'Próximo mês'}
+              title={isEn ? 'Next month' : 'Próximo mês'}
               className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -209,7 +215,7 @@ export function MonthSelector({
               <div className="grid grid-cols-3 gap-1.5">
                 {MONTH_CODES.map((code, idx) => {
                   const monthNum = idx + 1;
-                  const shortName = MONTH_SHORT_NAMES[code];
+                  const shortName = getMonthShortName(code, lang);
                   const mk = buildMonthKey(pickerYear, monthNum);
                   const isSelected = pickerYear === selectedYear && monthNum === selectedMonth;
                   const isTodayMonth = mk === currentRealMonthKey;
@@ -263,33 +269,37 @@ export function MonthSelector({
           )}
         </div>
 
-        {/* Direita: apenas botões de ação (Personalizar, Ver Metas, Restaurar) */}
-        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          {actions}
+        {/* Direita: botões de ação (Personalizar, Ver Metas, Restaurar) */}
+        {(actions || onResetData) && (
+          <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto sm:justify-end">
+            {actions}
 
-          {onResetData && (
-            <Button
-              variant={confirmReset ? 'danger' : 'ghost'}
-              size="sm"
-              onClick={handleReset}
-              className="h-9"
-              icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
-            >
-              {confirmReset
-                ? isEn
-                  ? 'Confirm reset'
-                  : 'Confirmar reset'
-                : isEn
-                  ? 'Restore'
-                  : 'Restaurar'}
-            </Button>
-          )}
-        </div>
+            {onResetData && (
+              <Button
+                variant={confirmReset ? 'danger' : 'ghost'}
+                size="sm"
+                onClick={handleReset}
+                className="h-9"
+                icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
+              >
+                {confirmReset
+                  ? isEn
+                    ? 'Confirm reset'
+                    : 'Confirmar reset'
+                  : isEn
+                    ? 'Restore'
+                    : 'Restaurar'}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {showEmptyHint && isEmpty && (
         <p className="px-1 text-xs text-[var(--text-muted)]">
-          Nenhum lançamento registrado em {currentRecord.label} ainda.
+          {isEn
+            ? `No transactions recorded in ${localizedMonthLabel} yet.`
+            : `Nenhum lançamento registrado em ${currentRecord.label} ainda.`}
         </p>
       )}
     </section>

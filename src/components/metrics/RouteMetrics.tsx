@@ -60,7 +60,15 @@ import type { MonthKey } from '@/types/finance';
 /* ------------------------------- Visão Geral ------------------------------- */
 
 export function OverviewMetricsPanel() {
-  const { financeData, routineData, selectedMonthKey, performancePrefs, entitlements } = useLifeOs();
+  const {
+    financeData,
+    routineData,
+    selectedMonthKey,
+    performancePrefs,
+    entitlements,
+    accountProfile,
+  } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const showFinance = entitlements.can('finance');
   const showRoutine = entitlements.can('routine');
   const showGoals = showFinance && entitlements.can('goals');
@@ -85,16 +93,20 @@ export function OverviewMetricsPanel() {
 
   if (!showFinance) {
     return (
-      <MetricsPanel title="Panorama do mês" icon={<Gauge />}>
+      <MetricsPanel title={isEn ? 'Month overview' : 'Panorama do mês'} icon={<Gauge />}>
         {showRoutine && (
           <StatTile
             featured
-            label="Índice da rotina"
+            label={isEn ? 'Routine index' : 'Índice da rotina'}
             icon={<Activity />}
             tone={adherence.combinedIndex >= performancePrefs.consistencyTargetPercent ? 'emerald' : 'cyan'}
             value={formatPercent(adherence.combinedIndex)}
             progress={adherence.combinedIndex}
-            hint={`Meta de constância ${performancePrefs.consistencyTargetPercent}%`}
+            hint={
+              isEn
+                ? `Consistency target ${performancePrefs.consistencyTargetPercent}%`
+                : `Meta de constância ${performancePrefs.consistencyTargetPercent}%`
+            }
           />
         )}
       </MetricsPanel>
@@ -102,12 +114,15 @@ export function OverviewMetricsPanel() {
   }
 
   return (
-    <section aria-label="Panorama do mês" className="space-y-4">
+    <section
+      aria-label={isEn ? 'Month overview' : 'Panorama do mês'}
+      className="space-y-4"
+    >
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div className="flex items-center gap-2">
           <Gauge className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Panorama do mês
+            {isEn ? 'Month overview' : 'Panorama do mês'}
           </h2>
         </div>
       </div>
@@ -117,7 +132,7 @@ export function OverviewMetricsPanel() {
         <StatTile
           featured
           className="lg:col-span-5"
-          label="Sobra do mês"
+          label={isEn ? 'Monthly surplus' : 'Sobra do mês'}
           icon={<PiggyBank />}
           tone={fin.savingsRate >= 20 ? 'emerald' : fin.savingsRate >= 0 ? 'amber' : 'rose'}
           value={formatBRL(fin.surplus)}
@@ -125,7 +140,7 @@ export function OverviewMetricsPanel() {
           hint={
             comparison.previous ? (
               <>
-                Taxa de poupança {formatPercent(fin.savingsRate)} ·{' '}
+                {isEn ? 'Savings rate' : 'Taxa de poupança'} {formatPercent(fin.savingsRate)} ·{' '}
                 <span
                   className={
                     comparison.surplusDiff >= 0 ? 'font-medium text-emerald-400' : 'font-medium text-rose-400'
@@ -135,9 +150,11 @@ export function OverviewMetricsPanel() {
                   {comparison.surplusDiffPercent !== null
                     ? ` (${comparison.surplusDiffPercent >= 0 ? '+' : ''}${formatPercent(comparison.surplusDiffPercent)})`
                     : ''}{' '}
-                  vs. mês ant.
+                  {isEn ? 'vs. prev. mo.' : 'vs. mês ant.'}
                 </span>
               </>
+            ) : isEn ? (
+              `Savings rate ${formatPercent(fin.savingsRate)} · ${formatPercent(fin.paidPercent)} paid`
             ) : (
               `Taxa de poupança de ${formatPercent(fin.savingsRate)} · ${formatPercent(fin.paidPercent)} pago`
             )
@@ -146,7 +163,7 @@ export function OverviewMetricsPanel() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
           <StatTile
-            label="Entradas do mês"
+            label={isEn ? 'Monthly income' : 'Entradas do mês'}
             icon={<TrendingUp />}
             tone="emerald"
             value={formatBRL(fin.totalIncomes)}
@@ -159,8 +176,11 @@ export function OverviewMetricsPanel() {
                       : 'font-medium text-amber-600 dark:text-amber-400'
                   }
                 >
-                  {formatSignedBRL(comparison.incomesDiff)} vs. mês ant.
+                  {formatSignedBRL(comparison.incomesDiff)}{' '}
+                  {isEn ? 'vs. prev. mo.' : 'vs. mês ant.'}
                 </span>
+              ) : isEn ? (
+                'First month in series'
               ) : (
                 'Primeiro mês da série'
               )
@@ -168,7 +188,7 @@ export function OverviewMetricsPanel() {
           />
 
           <StatTile
-            label="Saídas do mês"
+            label={isEn ? 'Monthly expenses' : 'Saídas do mês'}
             icon={<Wallet />}
             tone="rose"
             value={formatBRL(fin.totalExpenses)}
@@ -181,8 +201,11 @@ export function OverviewMetricsPanel() {
                       : 'font-medium text-rose-600 dark:text-rose-400'
                   }
                 >
-                  {formatSignedBRL(comparison.expensesDiff)} vs. mês ant.
+                  {formatSignedBRL(comparison.expensesDiff)}{' '}
+                  {isEn ? 'vs. prev. mo.' : 'vs. mês ant.'}
                 </span>
+              ) : isEn ? (
+                `Unplanned: ${formatBRL(comparison.current.unplannedExpenses)}`
               ) : (
                 `Não plan.: ${formatBRL(comparison.current.unplannedExpenses)}`
               )
@@ -190,17 +213,21 @@ export function OverviewMetricsPanel() {
           />
 
           <StatTile
-            label="Contas pendentes"
+            label={isEn ? 'Pending bills' : 'Contas pendentes'}
             icon={<Receipt />}
             tone={fin.pendingCount > 0 ? 'amber' : 'emerald'}
             value={formatBRL(fin.pendingAmount)}
             progress={fin.paidPercent}
-            hint={`${fin.pendingCount} ${fin.pendingCount === 1 ? 'conta' : 'contas'} em aberto · ${formatPercent(fin.paidPercent)} pago`}
+            hint={
+              isEn
+                ? `${fin.pendingCount} ${fin.pendingCount === 1 ? 'bill' : 'bills'} open · ${formatPercent(fin.paidPercent)} paid`
+                : `${fin.pendingCount} ${fin.pendingCount === 1 ? 'conta' : 'contas'} em aberto · ${formatPercent(fin.paidPercent)} pago`
+            }
           />
 
           {showRoutine ? (
             <StatTile
-              label="Índice da rotina"
+              label={isEn ? 'Routine index' : 'Índice da rotina'}
               icon={<Activity />}
               tone={
                 adherence.combinedIndex >= performancePrefs.consistencyTargetPercent
@@ -209,24 +236,36 @@ export function OverviewMetricsPanel() {
               }
               value={formatPercent(adherence.combinedIndex)}
               progress={adherence.combinedIndex}
-              hint={`Meta de constância ${performancePrefs.consistencyTargetPercent}%`}
+              hint={
+                isEn
+                  ? `Consistency target ${performancePrefs.consistencyTargetPercent}%`
+                  : `Meta de constância ${performancePrefs.consistencyTargetPercent}%`
+              }
             />
           ) : showGoals ? (
             <StatTile
-              label="Acumulado em metas"
+              label={isEn ? 'Accumulated in goals' : 'Acumulado em metas'}
               icon={<Target />}
               tone="cyan"
               value={formatBRL(goals.totalAchieved)}
-              hint={`No mês: ${formatSignedBRL(goalsSummary.reservedInMonth)} · Alvo: ${formatBRL(goals.totalPlanned)}`}
+              hint={
+                isEn
+                  ? `This month: ${formatSignedBRL(goalsSummary.reservedInMonth)} · Target: ${formatBRL(goals.totalPlanned)}`
+                  : `No mês: ${formatSignedBRL(goalsSummary.reservedInMonth)} · Alvo: ${formatBRL(goals.totalPlanned)}`
+              }
             />
           ) : (
             <StatTile
-              label="Pago no mês"
+              label={isEn ? 'Paid this month' : 'Pago no mês'}
               icon={<CheckCircle2 />}
               tone="cyan"
               value={formatPercent(fin.paidPercent)}
               progress={fin.paidPercent}
-              hint={`${formatBRL(fin.paidAmount)} de ${formatBRL(fin.totalExpenses)}`}
+              hint={
+                isEn
+                  ? `${formatBRL(fin.paidAmount)} of ${formatBRL(fin.totalExpenses)}`
+                  : `${formatBRL(fin.paidAmount)} de ${formatBRL(fin.totalExpenses)}`
+              }
             />
           )}
         </div>
@@ -236,13 +275,13 @@ export function OverviewMetricsPanel() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {showRoutine && showGoals && (
           <StatTile
-            label="Acumulado em metas"
+            label={isEn ? 'Accumulated in goals' : 'Acumulado em metas'}
             icon={<PiggyBank />}
             tone="cyan"
             value={formatBRL(goals.totalAchieved)}
             hint={
               <>
-                No mês:{' '}
+                {isEn ? 'This month:' : 'No mês:'}{' '}
                 <span
                   className={
                     goalsSummary.reservedInMonth >= 0
@@ -252,7 +291,7 @@ export function OverviewMetricsPanel() {
                 >
                   {formatSignedBRL(goalsSummary.reservedInMonth)}
                 </span>{' '}
-                · Alvo: {formatBRL(goals.totalPlanned)}
+                · {isEn ? 'Target:' : 'Alvo:'} {formatBRL(goals.totalPlanned)}
               </>
             }
           />
@@ -260,21 +299,33 @@ export function OverviewMetricsPanel() {
 
         {showGoals && (
           <StatTile
-            label="Metas atingidas"
+            label={isEn ? 'Goals reached' : 'Metas atingidas'}
             icon={<Target />}
             tone="violet"
             value={`${goals.metCount}/${goals.goalRows.length}`}
             progress={goals.overallPercent}
-            hint={`${formatPercent(goals.overallPercent)} do planejado`}
+            hint={
+              isEn
+                ? `${formatPercent(goals.overallPercent)} of target`
+                : `${formatPercent(goals.overallPercent)} do planejado`
+            }
           />
         )}
 
         <StatTile
-          label="Meses à frente"
+          label={isEn ? 'Months ahead' : 'Meses à frente'}
           icon={<CalendarRange />}
           tone="neutral"
           value={plannedAhead}
-          hint={plannedAhead > 0 ? 'Planejados após este mês' : 'Nenhum mês futuro planejado'}
+          hint={
+            plannedAhead > 0
+              ? isEn
+                ? 'Planned after this month'
+                : 'Planejados após este mês'
+              : isEn
+                ? 'No future months planned'
+                : 'Nenhum mês futuro planejado'
+          }
         />
       </div>
     </section>

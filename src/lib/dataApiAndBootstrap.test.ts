@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { describeSession } from './authProviders';
+import { getMonthLabel, getMonthShortName } from './months';
 import { mapDatabaseBootstrapToLifeOs } from './server/bootstrapMapper';
 import {
   computeLogDateFromWeek,
@@ -409,5 +410,27 @@ describe('Mapeamento do Bootstrap PostgreSQL -> LifeOsContext', () => {
       }),
       'Google · Neon Sync',
     );
+  });
+
+  it('aceita avatarUrl customizado (data:image/jpeg) ou remoção explícita (null) e formata meses em EN-US', () => {
+    const customDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+    const withPhoto = validatePreferencesPatch({ avatarUrl: customDataUrl });
+    assert.equal(withPhoto.ok, true);
+    if (withPhoto.ok) {
+      assert.equal(withPhoto.data.profile.avatarUrl, customDataUrl);
+    }
+
+    const removed = validatePreferencesPatch({ avatarUrl: null });
+    assert.equal(removed.ok, true);
+    if (removed.ok) {
+      assert.equal(removed.data.profile.avatarUrl, null);
+    }
+
+    const rejected = validatePreferencesPatch({ avatarUrl: 'javascript:alert(1)' });
+    assert.equal(rejected.ok, false);
+
+    assert.equal(getMonthLabel('2026-12', 'en'), 'December 2026');
+    assert.equal(getMonthLabel('2026-12', 'pt-BR'), 'Dezembro 2026');
+    assert.equal(getMonthShortName('12', 'en'), 'Dec');
   });
 });

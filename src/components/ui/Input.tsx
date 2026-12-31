@@ -22,7 +22,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         hasError
           ? 'border-rose-500/60 focus-visible:ring-rose-500/50'
           : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus:border-[var(--brand-primary)]',
-        inputSize === 'sm' ? 'h-9 px-3 text-xs' : 'h-10 px-3.5 text-sm',
+        inputSize === 'sm' ? 'h-9 px-3 text-base md:text-xs' : 'h-10 px-3.5 text-base md:text-sm',
         className,
       )}
       {...props}

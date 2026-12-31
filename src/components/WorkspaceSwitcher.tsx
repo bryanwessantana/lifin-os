@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Loader2,
   Plus,
+  Settings,
   UserRound,
   Users,
   X,
@@ -542,6 +543,16 @@ export function ProfileWorkspaceMenu({ isSettingsActive }: { isSettingsActive?: 
 
             {/* Ações de rodapé */}
             <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+              <Link
+                href="/settings"
+                role="menuitem"
+                onClick={() => setIsOpen(false)}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] md:hidden"
+              >
+                <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+                <span>{isEn ? 'Settings' : 'Configurações'}</span>
+              </Link>
+
               <button
                 type="button"
                 role="menuitem"

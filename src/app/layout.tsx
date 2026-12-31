@@ -24,8 +24,13 @@ export const metadata: Metadata = {
     template: '%s',
   },
   description:
-    'LiFin OS — Sistema pessoal de gestão financeira, metas e rotina semanal.',
+    'LiFin OS — Finanças, metas e rotina em sincronia com assistente IA multimodal.',
   applicationName: 'LiFin OS',
+  appleWebApp: {
+    capable: true,
+    title: 'LiFin OS',
+    statusBarStyle: 'default',
+  },
 };
 
 export const viewport: Viewport = {
@@ -33,8 +38,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f5f6f8' },
-    { media: '(prefers-color-scheme: dark)', color: '#0f1115' },
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0f172a' },
   ],
 };
 

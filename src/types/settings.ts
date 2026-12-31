@@ -66,6 +66,8 @@ export interface OAuthConnection {
   accountEmail?: string;
   connectedAt?: string;
   expiresAt?: string;
+  /** true quando existe refresh_token cifrado salvo no servidor (renovação automática ativa). */
+  hasRefreshToken?: boolean;
   /** `state` anti-CSRF da autorização em andamento. */
   pendingState?: string;
   errorMessage?: string;

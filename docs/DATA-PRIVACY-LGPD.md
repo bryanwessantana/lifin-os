@@ -1,57 +1,62 @@
 # Privacidade e LGPD — LiFin OS
 
-Este documento registra o inventário de dados tratados pelo **LiFin OS** na fase atual (*Local Production-Ready*), os controles de isolamento e portabilidade existentes e os requisitos obrigatórios antes da abertura para ambiente multi-usuário em produção.
+Este documento registra o inventário de dados tratados pelo **LiFin OS (v0.2.x)**, os controles de isolamento e criptografia em produção (PostgreSQL/Neon) e no modo local, o tratamento de arquivos/IA e os mecanismos de atendimento aos direitos do titular conforme a **LGPD (Lei nº 13.709/2018)**.
 
 ---
 
-## 1. Inventário de Dados Tratados Hoje (100% no Navegador)
+## 1. Documentos Públicos e Transparência
 
-Na versão atual, **nenhum dado financeiro, de rotina ou de perfil é enviado a servidores próprios do LiFin OS**. Todo o armazenamento ocorre localmente no `window.localStorage` do navegador do usuário, sob o prefixo `lifin-os:`:
+O aplicativo disponibiliza rotas públicas dedicadas e versionadas com navegação por índice:
 
-| Categoria | Chave (`lifin-os:v2:ns:<ns>:...`) | Exemplos de Dados |
+- **Termos de Uso**: `/termos` (`src/app/termos/page.tsx`)
+- **Política de Privacidade**: `/privacidade` (`src/app/privacidade/page.tsx`)
+- **Sobre & Transparência Técnica**: `/sobre` (`src/app/sobre/page.tsx`)
+
+---
+
+## 2. Inventário de Dados Tratados
+
+### 2.1. Contas Autenticadas (PostgreSQL / Neon — Padrão em Produção)
+Todos os dados de contas autenticadas são persistidos no PostgreSQL (Neon) via Drizzle ORM (`src/db/schema.ts`), estritamente isolados por `user_id` e/ou `workspace_id`:
+
+| Domínio | Tabelas | Exemplos de Dados |
 | :--- | :--- | :--- |
-| **Sessão de autenticação** | `lifin-os:auth:session:v1` (global) | Modo (`demo` ou `oauth`), nome, e-mail, provedor simulado/configurado |
-| **Finanças & Metas** | `finance` | Lançamentos (entradas/saídas), valores, categorias, meios de pagamento, contas fixas, metas e movimentações |
-| **Rotina & Performance** | `routine`, `performance` | Blocos de horário semanais, tarefas, hábitos diários, histórico semanal e preferências de metas |
-| **Perfil & Preferências** | `profile`, `dashboard`, `ui-dates`, `plan` | Nome de exibição, fuso horário, layout do dashboard, datas selecionadas e plano simulado |
-| **Integrações & Backups** | `integrations`, `import-summary`, `backup` | Rascunho de integrações, resumo da última importação `.xlsx` e snapshot `PreActionBackup` |
+| **Identidade & Sessão** | `users`, `accounts`, `sessions` | Nome de exibição, iniciais, e-mail, `avatar_url` (customizado ou `null`), provedor OAuth (`google`/`microsoft`), hash SHA-256 da sessão (`session_token_hash`) |
+| **Workspaces (CPF / CNPJ)** | `workspaces`, `workspace_members`, `workspace_invites` | Nome do workspace, tipo (`personal` \| `business`), CNPJ opcional, membros, papéis (`owner`/`admin`/`member`) e convites |
+| **Finanças & Metas** | `transactions`, `goals`, `goal_movements`, `monthly_templates`, `bank_connections` | Lançamentos (entradas/saídas), categorias, formas de pagamento, centros de custo (Business), metas financeiras, aportes/resgates e metadados de conexão bancária |
+| **Rotina & Performance** | `weekly_tasks`, `daily_habits`, `habit_logs`, `schedule_blocks`, `training_items`, `study_items`, `performance_goals` | Tarefas semanais, hábitos diários, blocos de horário, fichas de treino/estudo, metas de performance e roadmap visual |
+| **Preferências & Assinatura** | `user_preferences`, `subscriptions`, `beta_invite_codes` | Idioma (`pt-BR`/`en`), tema, densidade, fuso horário, regras de rotina/finanças, plano contratado e status Stripe/Beta |
+| **Integrações & IA (Cifrado)** | `integration_connections` | Status OAuth, escopos concedidos, `access_token_enc`, `refresh_token_enc` e chaves BYOK cifradas em **AES-256-GCM** |
+
+### 2.2. Modo Local / Demo (`localStorage` — Desabilitado em Produção)
+Quando habilitado localmente (`NEXT_PUBLIC_ALLOW_LOCAL_DEMO=true`), os dados ficam apenas no navegador sob chaves versionadas e isoladas por *namespace* (`lifin-os:v2:ns:<namespace>:<base>`), sem envio a servidores.
 
 ---
 
-## 2. Isolamento por Sessão (`namespace`)
+## 3. Tratamento de Planilhas, Extratos Bancários e Backups
 
-- A função `getNamespaceFromSession` (`src/lib/storage.ts`) isola os dados por sessão:
-  - Sessão demo/local utiliza o namespace `demo`.
-  - Sessão `oauth` utiliza o e-mail normalizado como namespace (`lifin-os:v2:ns:<email_normalizado>:<base>`).
-- Isso evita mistura acidental de dados entre perfis distintos no mesmo navegador, embora **não substitua controle de acesso criptográfico ou de servidor** (qualquer script/usuário com acesso ao mesmo perfil de navegador pode ler o `localStorage`).
-
----
-
-## 3. Backups `.json` e Importação `.xlsx`
-
-- **Exportação `.json` (`src/lib/jsonBackup.ts`)**: gera um arquivo `LifeOsJsonBackup` (`schemaVersion: 1`, `app: 'lifin-os'`) contendo dados financeiros, rotina, preferências e perfil parcial. Por conter dados pessoais e financeiros sensíveis, arquivos `*backup*.json` são ignorados pelo `.gitignore` e devem ser armazenados pelo usuário em local seguro.
-- **Importação `.json` (`parseJsonBackup`)**: valida `schemaVersion`, campo `app === 'lifin-os'`, limite máximo de `10 MB` (`MAX_BACKUP_JSON_BYTES`) e estrutura antes de aplicar.
-- **Importação `.xlsx` (`src/lib/excelImporter.ts` / `excelWorkerClient.ts`)**: processada localmente no navegador via Web Worker com limite de `10 MB` (`MAX_IMPORT_FILE_BYTES`), sem upload para servidores externos. Planilhas `*.xlsx`, `*.xls` e `*.csv` também são bloqueadas no `.gitignore`.
+- **Extratos Bancários `.ofx` / `.csv` (`/settings/banks`)**: o adaptador `src/lib/providers/banking/ofxAdapter.ts` analisa o extrato e deduplica transações sem enviar o arquivo bruto para terceiros. Apenas as transações confirmadas pelo usuário são gravadas no workspace ativo.
+- **Planilhas `.xlsx`**: processadas localmente no navegador em Web Worker (`src/workers/excelParser.worker.ts`) com limite rígido de `10 MB`.
+- **Backups `.json` (`/settings/data`)**: exportação/importação validada (`MAX_BACKUP_JSON_BYTES = 10 MB`) e endpoint autenticado `POST /api/migration/import-backup` para migração controlada de dados locais para o Neon.
+- **Higiene de repositório**: `.gitignore` bloqueia `*.xlsx`, `*.xls`, `*.csv`, `*.ofx`, `*backup*.json` e `.env*`.
 
 ---
 
-## 4. Direitos do Titular (LGPD — Art. 18)
+## 4. Tratamento de Dados no Assistente IA (Texto, Voz e Visão/BYOK)
 
-Mesmo em operação local, a aplicação já disponibiliza mecanismos práticos para os principais direitos do titular:
-
-- **Acesso e Confirmação**: todos os dados são visíveis diretamente nas telas `/financeiro`, `/rotina`, `/performance` e `/configuracoes`.
-- **Portabilidade**: exportação integral em formato estruturado `.json` via `JsonBackupCard` (`/configuracoes`).
-- **Eliminação / Revogação**: limpeza dos dados do namespace local via ferramentas de reset/limpeza do navegador ou remoção das chaves `lifin-os:*` no `localStorage`.
+- **Minimização de contexto**: `POST /api/assistant/chat` monta apenas um resumo financeiro/rotina compacto do mês e semana correntes para responder perguntas e propor ações.
+- **Áudio (Microfone)**: o áudio gravado no navegador é enviado via `POST /api/assistant/transcribe` para transcrição na **Groq API (Whisper `whisper-large-v3-turbo`)** e descartado imediatamente após retornar o texto.
+- **Imagens de Comprovantes (Visão)**: anexos de imagem (JPEG/PNG/WEBP até `4 MB`) só são aceitos quando o provedor ativo ou fallback/BYOK suporta visão (**Google Gemini**, **Anthropic Claude** ou **OpenRouter**). Quando não há provedor com visão ativo, o envio de imagens é bloqueado no front-end (`supportsVision: false`).
+- **Chaves BYOK**: chaves próprias configuradas em `/settings/ai` são cifradas em repouso com **AES-256-GCM** e jamais retornadas em texto puro ao navegador.
 
 ---
 
-## 5. Requisitos Obrigatórios Antes de Multi-Usuário em Produção (v1)
+## 5. Direitos do Titular (LGPD — Art. 18)
 
-Antes de habilitar contas reais em nuvem e persistência em banco de dados, os seguintes controles são **obrigatórios**:
+O LiFin OS oferece autoatendimento direto para os direitos do titular:
 
-1. **Base Legal, Termos e Política de Privacidade**: publicar Política de Privacidade clara (finalidade, retenção, compartilhamento e contato do Encarregado/DPO) e registrar consentimento explícito no cadastro.
-2. **Autenticação Segura e Isolamento Server-Side**: sessão via cookies `httpOnly` + `Secure` + `SameSite`, com autorização estrita por `user_id` em toda consulta/mutação (nunca confiar em identificadores enviados pelo cliente).
-3. **Criptografia em Trânsito e Repouso**: HTTPS obrigatório (TLS 1.2+) e criptografia em repouso no banco de dados e backups.
-4. **Minimização e Pseudonimização para IA**: caso o Copiloto IA passe a usar provedores externos de LLM, enviar apenas o contexto mínimo necessário, sem dados identificáveis desnecessários, e documentar o suboperador na Política de Privacidade.
-5. **Fluxo Automatizado de Exclusão e Exportação (DSAR)**: endpoint/ação em `/configuracoes` para exportação completa e exclusão definitiva da conta e de todos os registros associados no banco e backups em prazo definido.
-6. **Auditoria e Logs Seguros**: registrar eventos críticos (login, alteração de plano, exclusão de conta) sem logar valores financeiros sensíveis ou segredos em texto claro.
+- **Acesso e Confirmação**: consulta integral em `/home`, `/finances`, `/goals`, `/routine`, `/performance` e `/settings`.
+- **Retificação**: edição de perfil, foto (inclusive remoção explícita para exibir apenas iniciais), lançamentos, metas e preferências.
+- **Portabilidade**: exportação completa em `.json` estruturado em `/settings/data`.
+- **Revogação de Consentimento**: desconexão individual ou em lote de integrações OAuth (Google / Microsoft 365) em `/settings/integrations` (com revogação *best-effort* no provedor e limpeza dos tokens cifrados) e remoção de chave BYOK via `DELETE /api/integrations/ai`.
+- **Eliminação Definitiva Self-Service (`DELETE /api/account`)**: disponível em `/settings` (*Zona de Perigo*), exigindo confirmação explícita. O endpoint executa remoção em cascata do usuário e de todos os seus dados no PostgreSQL (Neon), revoga a sessão `httpOnly` e limpa o estado local do navegador.

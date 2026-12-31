@@ -43,6 +43,36 @@ export const MONTH_SHORT_NAMES: Record<MonthString, string> = {
   '12': 'Dez',
 };
 
+export const MONTH_NAMES_EN: Record<MonthString, string> = {
+  '01': 'January',
+  '02': 'February',
+  '03': 'March',
+  '04': 'April',
+  '05': 'May',
+  '06': 'June',
+  '07': 'July',
+  '08': 'August',
+  '09': 'September',
+  '10': 'October',
+  '11': 'November',
+  '12': 'December',
+};
+
+export const MONTH_SHORT_NAMES_EN: Record<MonthString, string> = {
+  '01': 'Jan',
+  '02': 'Feb',
+  '03': 'Mar',
+  '04': 'Apr',
+  '05': 'May',
+  '06': 'Jun',
+  '07': 'Jul',
+  '08': 'Aug',
+  '09': 'Sep',
+  '10': 'Oct',
+  '11': 'Nov',
+  '12': 'Dec',
+};
+
 export function parseMonthKey(key: MonthKey): { year: number; month: MonthNumber; code: MonthString } {
   const [y, m] = key.split('-');
   const year = Number(y);
@@ -67,9 +97,14 @@ export function compareMonthKeys(a: MonthKey, b: MonthKey): number {
   return pa.year * 12 + pa.month - (pb.year * 12 + pb.month);
 }
 
-export function getMonthLabel(key: MonthKey): string {
+export function getMonthLabel(key: MonthKey, language?: 'pt-BR' | 'en'): string {
   const { year, code } = parseMonthKey(key);
-  return `${MONTH_NAMES[code]} ${year}`;
+  const names = language === 'en' ? MONTH_NAMES_EN : MONTH_NAMES;
+  return `${names[code]} ${year}`;
+}
+
+export function getMonthShortName(code: MonthString, language?: 'pt-BR' | 'en'): string {
+  return language === 'en' ? MONTH_SHORT_NAMES_EN[code] : MONTH_SHORT_NAMES[code];
 }
 
 export function getCurrentMonthKey(now: Date = new Date()): MonthKey {

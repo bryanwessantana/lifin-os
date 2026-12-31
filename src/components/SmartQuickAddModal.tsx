@@ -294,7 +294,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                   ? 'e.g., Lunch 35 VR or Deposit 500 reserve…'
                   : 'Ex.: Almoço 35 VR ou Aporte 500 reserva…'
               }
-              className="h-11 min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none"
+              className="h-11 min-w-0 flex-1 border-0 bg-transparent text-base text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none md:text-sm"
             />
 
             {text.length > 0 && (
@@ -445,7 +445,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                   ? 'e.g. Operations, Marketing, Client Project…'
                   : 'Ex.: Operacional, Marketing, Projeto Cliente…'
               }
-              className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+              className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none md:text-xs"
             />
             <datalist id="quickadd-cost-centers">
               {SUGGESTED_COST_CENTERS.map((cc) => (
@@ -502,7 +502,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                           : 'Especificar categoria ("Outros")… Ex.: Pet, Presentes'
                       }
                       aria-label={isEn ? 'Specify other category' : 'Especificar outra categoria'}
-                      className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+                      className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none md:text-xs"
                     />
                     {customCategoryOverride.trim() && (
                       <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -530,7 +530,7 @@ function SmartQuickAddDialog({ isVisible }: { isVisible: boolean }) {
                         : 'Outra forma de pagamento (opcional)… Ex.: Cartão Inter'
                     }
                     aria-label={isEn ? 'Custom payment method' : 'Outra forma de pagamento'}
-                    className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none"
+                    className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:outline-none md:text-xs"
                   />
                   {customPaymentOverride.trim() && (
                     <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">

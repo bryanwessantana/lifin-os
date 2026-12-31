@@ -24,6 +24,7 @@ export async function GET(request: NextRequest) {
         grantedScopes: integrationConnections.grantedScopes,
         connectedAt: integrationConnections.connectedAt,
         expiresAt: integrationConnections.expiresAt,
+        refreshTokenEnc: integrationConnections.refreshTokenEnc,
         lastError: integrationConnections.lastError,
       })
       .from(integrationConnections)
@@ -65,6 +66,7 @@ export async function GET(request: NextRequest) {
         grantedScopes: ['ai.inference'],
         connectedAt: prefRow?.updatedAt ? prefRow.updatedAt.toISOString() : null,
         expiresAt: null,
+        hasRefreshToken: false,
         lastError: null,
       };
       if (aiIndex !== -1) {
