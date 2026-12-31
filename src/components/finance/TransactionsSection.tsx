@@ -13,8 +13,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import { ImportDataModal } from './ImportDataModal';
+import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
@@ -43,11 +44,23 @@ import {
 import { calculateDueAlerts, formatDueBadgeText } from '@/lib/dueAlerts';
 import { formatBRL, formatDateBR } from '@/lib/format';
 import {
+  CURRENT_PAYMENT_VALUE,
   buildPaymentMethodOptions,
   encodeCustomPaymentNote,
+  extractCustomPaymentName,
   formatPaymentMethodDisplay,
+  getPaymentMethodSelectValue,
   resolvePaymentMethodSelection,
 } from '@/lib/paymentMethods';
+import {
+  RECURRENCE_HORIZON_MONTHS,
+  applyExpenseUpdates,
+  planExpenseEdit,
+  planForwardDelete,
+  type RecurrenceChanges,
+  type RecurrenceScope,
+  type TransactionUpdates,
+} from '@/lib/recurrence';
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -57,6 +70,7 @@ import type {
   PaymentMethod,
   TransactionStatus,
 } from '@/types/finance';
+import type { CustomPaymentMethod } from '@/types/performance';
 
 const INCOME_CATEGORIES: IncomeCategory[] = [
   'Salário',
@@ -111,6 +125,10 @@ export interface NewTransactionPayload {
   isFixed: boolean;
   goalId?: string;
   notes?: string;
+  /** Série de Conta Fixa à qual o lançamento pertence (ex.: ao desfazer uma exclusão). */
+  fixedBillId?: string;
+  /** `false` evita projetar a Conta Fixa nos próximos meses. */
+  projectRecurrence?: boolean;
 }
 
 interface TransactionsSectionProps {
@@ -122,18 +140,46 @@ interface TransactionsSectionProps {
   onUpdateTransaction: (
     kind: 'INCOME' | 'EXPENSE',
     id: string,
-    updates: {
-      amount: number;
-      date: string;
-      isPlanned: boolean;
-      description?: string;
-      category?: IncomeCategory | ExpenseCategory;
-      isFixed?: boolean;
-      goalId?: string;
-      notes?: string;
-    },
+    updates: TransactionUpdates,
+    scope?: RecurrenceScope,
   ) => void;
-  onDeleteTransaction: (kind: 'INCOME' | 'EXPENSE', id: string) => void;
+  onDeleteTransaction: (
+    kind: 'INCOME' | 'EXPENSE',
+    id: string,
+    scope?: RecurrenceScope,
+  ) => void;
+}
+
+/** Ação sobre uma Conta Fixa aguardando a escolha de escopo. */
+interface PendingScopeAction {
+  row: UnifiedRow;
+  /** Ausente quando a ação é excluir. */
+  updates?: TransactionUpdates;
+  forwardChanges: RecurrenceChanges;
+}
+
+function PaymentMethodOptions({
+  customMethods,
+}: {
+  customMethods: CustomPaymentMethod[];
+}) {
+  const allOpts = buildPaymentMethodOptions(customMethods);
+  const renderOptions = (prefix: string) =>
+    allOpts
+      .filter((opt) => opt.value.startsWith(prefix))
+      .map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ));
+  const customOptions = renderOptions('custom:');
+  if (customOptions.length === 0) return renderOptions('std:');
+  return (
+    <>
+      <optgroup label="Padrão">{renderOptions('std:')}</optgroup>
+      <optgroup label="Personalizadas">{customOptions}</optgroup>
+    </>
+  );
 }
 
 interface UnifiedRow {
@@ -170,6 +216,7 @@ export function TransactionsSection({
     activeWorkspace,
     isHydrated,
   } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const isBusinessWorkspace = activeWorkspace.type === 'business';
   const alertWindowDays = performancePrefs.dueAlertDays ?? 3;
   const rowPad = density === 'compact' ? 'py-2' : 'py-3.5';
@@ -211,11 +258,18 @@ export function TransactionsSection({
   const [editDescription, setEditDescription] = useState('');
   const [editCategory, setEditCategory] = useState<string>('');
   const [editCustomCategory, setEditCustomCategory] = useState('');
+  const [editPaymentValue, setEditPaymentValue] = useState('std:Pix');
   const [editIsFixed, setEditIsFixed] = useState(false);
+  const [pendingScope, setPendingScope] = useState<PendingScopeAction | null>(null);
+  const closeScopeDialog = useCallback(() => setPendingScope(null), []);
   const [editCostCenter, setEditCostCenter] = useState('');
   const [goalId, setGoalId] = useState<string>('');
   const [editGoalId, setEditGoalId] = useState<string>('');
   const [showAllRows, setShowAllRows] = useState(false);
+
+  const fixedHint = isEn
+    ? `Repeats as pending for the next ${RECURRENCE_HORIZON_MONTHS} months.`
+    : `Será repetida como pendente nos próximos ${RECURRENCE_HORIZON_MONTHS} meses.`;
 
   const handleKindChange = (nextKind: 'INCOME' | 'EXPENSE') => {
     setKind(nextKind);
@@ -331,6 +385,13 @@ export function TransactionsSection({
     setEditDescription(row.description);
     setEditCategory(row.category);
     setEditCustomCategory('');
+    setEditPaymentValue(
+      getPaymentMethodSelectValue(
+        row.paymentMethod,
+        row.notes,
+        performancePrefs.customPaymentMethods,
+      ),
+    );
     setEditIsFixed(row.isFixed);
     setEditAmount(String(row.amount));
     setEditDate(row.date);
@@ -343,16 +404,24 @@ export function TransactionsSection({
     const parsed = Number(editAmount.replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed < 0) return;
 
-    const updatedNotes = isBusinessWorkspace
-      ? (encodeCostCenterNote(editCostCenter, row.notes) ?? '')
+    const customMethods = performancePrefs.customPaymentMethods ?? [];
+    const paymentChanged =
+      editPaymentValue !==
+      getPaymentMethodSelectValue(row.paymentMethod, row.notes, customMethods);
+    const payment = paymentChanged
+      ? resolvePaymentMethodSelection(editPaymentValue, customMethods)
       : undefined;
+
+    let nextNotes = row.notes;
+    if (payment) nextNotes = encodeCustomPaymentNote(payment.customName, nextNotes);
+    if (isBusinessWorkspace) nextNotes = encodeCostCenterNote(editCostCenter, nextNotes);
 
     const resolvedEditCat =
       editCategory === 'Outros' && editCustomCategory.trim()
         ? editCustomCategory.trim()
         : editCategory;
 
-    onUpdateTransaction(row.kind, row.id, {
+    const updates: TransactionUpdates = {
       amount: parsed,
       date: editDate || row.date,
       isPlanned: editPlanned,
@@ -363,9 +432,48 @@ export function TransactionsSection({
       (resolvedEditCat === 'Reserva / Metas' || row.goalId)
         ? { goalId: editGoalId }
         : {}),
-      ...(updatedNotes !== undefined ? { notes: updatedNotes } : {}),
-    });
+      ...(payment ? { paymentMethod: payment.paymentMethod } : {}),
+      ...(nextNotes !== row.notes ? { notes: nextNotes ?? '' } : {}),
+    };
+
+    const expense = expenses.find((exp) => exp.id === row.id);
+    if (row.kind === 'EXPENSE' && row.isFixed && expense) {
+      const { changes } = planExpenseEdit(
+        financeData,
+        expense,
+        applyExpenseUpdates(expense, updates),
+        'forward',
+        {
+          currentMonth: getCurrentMonthKey(accountProfile.timezone),
+          makeId: () => 'preview',
+        },
+      );
+      setPendingScope({ row, updates, forwardChanges: changes });
+      return;
+    }
+    onUpdateTransaction(row.kind, row.id, updates);
     setEditingKey(null);
+  };
+
+  const requestDelete = (row: UnifiedRow) => {
+    const expense = expenses.find((exp) => exp.id === row.id);
+    if (row.kind === 'EXPENSE' && row.isFixed && expense) {
+      setPendingScope({ row, forwardChanges: planForwardDelete(financeData, expense) });
+      return;
+    }
+    onDeleteTransaction(row.kind, row.id);
+  };
+
+  const confirmScope = (scope: RecurrenceScope) => {
+    if (!pendingScope) return;
+    const { row, updates } = pendingScope;
+    if (updates) {
+      onUpdateTransaction(row.kind, row.id, updates, scope);
+      setEditingKey(null);
+    } else {
+      onDeleteTransaction(row.kind, row.id, scope);
+    }
+    setPendingScope(null);
   };
 
   const todayIso = isHydrated
@@ -618,84 +726,53 @@ export function TransactionsSection({
                 >
                   Forma de Pagamento
                 </label>
-                {(() => {
-                  const customMethods = performancePrefs.customPaymentMethods ?? [];
-                  const allOpts = buildPaymentMethodOptions(customMethods);
-                  const stdOpts = allOpts.filter((o) => o.value.startsWith('std:'));
-                  const customOpts = allOpts.filter((o) => o.value.startsWith('custom:'));
-                  return (
-                    <>
-                      <Select
-                        id="tx-new-pm"
-                        selectSize="sm"
-                        value={paymentMethodValue}
-                        onChange={(e) => setPaymentMethodValue(e.target.value)}
-                      >
-                        {customOpts.length > 0 ? (
-                          <>
-                            <optgroup label="Padrão">
-                              {stdOpts.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="Personalizadas">
-                              {customOpts.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </>
-                        ) : (
-                          stdOpts.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))
-                        )}
-                        <option value={OTHER_PAYMENT_SENTINEL}>Outros…</option>
-                      </Select>
-                      {paymentMethodValue === OTHER_PAYMENT_SENTINEL && (
-                        <div className="mt-2 space-y-1.5">
-                          <Input
-                            inputSize="sm"
-                            type="text"
-                            maxLength={48}
-                            value={customPaymentName}
-                            onChange={(e) => setCustomPaymentName(e.target.value)}
-                            placeholder="Qual forma? Ex.: Cartão Inter, Vale…"
-                            aria-label="Especificar outra forma de pagamento"
-                          />
-                          <Select
-                            selectSize="sm"
-                            value={customPaymentBase}
-                            onChange={(e) =>
-                              setCustomPaymentBase(e.target.value as PaymentMethod)
-                            }
-                            aria-label="Tipo base da forma de pagamento"
-                          >
-                            {BASE_PAYMENT_METHODS.map((pm) => (
-                              <option key={pm} value={pm}>
-                                Base: {pm}
-                              </option>
-                            ))}
-                          </Select>
-                          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                            <input
-                              type="checkbox"
-                              checked={saveCustomPaymentPref}
-                              onChange={(e) => setSaveCustomPaymentPref(e.target.checked)}
-                              className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-cyan-600"
-                            />
-                            Salvar nas preferências
-                          </label>
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
+                <Select
+                  id="tx-new-pm"
+                  selectSize="sm"
+                  value={paymentMethodValue}
+                  onChange={(e) => setPaymentMethodValue(e.target.value)}
+                >
+                  <PaymentMethodOptions
+                    customMethods={performancePrefs.customPaymentMethods ?? []}
+                  />
+                  <option value={OTHER_PAYMENT_SENTINEL}>Outros…</option>
+                </Select>
+                {paymentMethodValue === OTHER_PAYMENT_SENTINEL && (
+                  <div className="mt-2 space-y-1.5">
+                    <Input
+                      inputSize="sm"
+                      type="text"
+                      maxLength={48}
+                      value={customPaymentName}
+                      onChange={(e) => setCustomPaymentName(e.target.value)}
+                      placeholder="Qual forma? Ex.: Cartão Inter, Vale…"
+                      aria-label="Especificar outra forma de pagamento"
+                    />
+                    <Select
+                      selectSize="sm"
+                      value={customPaymentBase}
+                      onChange={(e) =>
+                        setCustomPaymentBase(e.target.value as PaymentMethod)
+                      }
+                      aria-label="Tipo base da forma de pagamento"
+                    >
+                      {BASE_PAYMENT_METHODS.map((pm) => (
+                        <option key={pm} value={pm}>
+                          Base: {pm}
+                        </option>
+                      ))}
+                    </Select>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={saveCustomPaymentPref}
+                        onChange={(e) => setSaveCustomPaymentPref(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-cyan-600"
+                      />
+                      Salvar nas preferências
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -820,6 +897,11 @@ export function TransactionsSection({
                     className="cursor-pointer text-xs font-medium text-[var(--text-secondary)]"
                   >
                     Marcar como Conta Fixa
+                    {isFixed && (
+                      <span className="block font-normal text-[var(--text-muted)]">
+                        {fixedHint}
+                      </span>
+                    )}
                   </label>
                 </div>
               ) : (
@@ -1062,7 +1144,7 @@ export function TransactionsSection({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        onClick={() => onDeleteTransaction(row.kind, row.id)}
+                        onClick={() => requestDelete(row)}
                         aria-label={`Excluir ${row.description}`}
                         className="text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400"
                         icon={<Trash2 className="h-4 w-4" />}
@@ -1095,10 +1177,16 @@ export function TransactionsSection({
                     const isPaid = row.status === 'PAGO';
                     const isIncome = row.kind === 'INCOME';
 
+                    const hasEditDetails =
+                      isEditing && (row.kind === 'EXPENSE' || isBusinessWorkspace);
+
                     return (
+                      <Fragment key={rowKey}>
                       <TableRow
-                        key={rowKey}
-                        className={density === 'compact' ? 'text-xs' : 'text-sm'}
+                        className={cn(
+                          density === 'compact' ? 'text-xs' : 'text-sm',
+                          hasEditDetails && 'border-b-0',
+                        )}
                       >
                         <TableCell className={rowPad}>
                           <button
@@ -1138,40 +1226,14 @@ export function TransactionsSection({
                             </span>
                             <div className="min-w-0 flex-1">
                               {isEditing ? (
-                                <div className="space-y-1.5">
-                                  <Input
-                                    inputSize="sm"
-                                    type="text"
-                                    value={editDescription}
-                                    onChange={(e) => setEditDescription(e.target.value)}
-                                    aria-label="Descrição do lançamento"
-                                    className="min-w-[150px]"
-                                  />
-                                  {row.kind === 'EXPENSE' && (
-                                    <div className="flex items-center gap-2">
-                                      <Switch
-                                        checked={editIsFixed}
-                                        onCheckedChange={setEditIsFixed}
-                                        label="Conta Fixa"
-                                      />
-                                      <span className="text-[11px] text-[var(--text-secondary)]">
-                                        Conta Fixa
-                                      </span>
-                                    </div>
-                                  )}
-                                  {isBusinessWorkspace && (
-                                    <Input
-                                      inputSize="sm"
-                                      type="text"
-                                      list="business-cost-centers"
-                                      maxLength={60}
-                                      value={editCostCenter}
-                                      onChange={(e) => setEditCostCenter(e.target.value)}
-                                      placeholder="Projeto / Centro de Custo…"
-                                      aria-label="Projeto ou centro de custo"
-                                    />
-                                  )}
-                                </div>
+                                <Input
+                                  inputSize="sm"
+                                  type="text"
+                                  value={editDescription}
+                                  onChange={(e) => setEditDescription(e.target.value)}
+                                  aria-label="Descrição do lançamento"
+                                  className="min-w-[150px]"
+                                />
                               ) : (
                                 <>
                                   <div className="font-medium text-[var(--text-primary)]">
@@ -1274,9 +1336,34 @@ export function TransactionsSection({
                         </TableCell>
 
                         <TableCell className={rowPad}>
-                          <Badge tone="neutral">
-                            {formatPaymentMethodDisplay(row.paymentMethod, row.notes)}
-                          </Badge>
+                          {isEditing ? (
+                            <Select
+                              selectSize="sm"
+                              value={editPaymentValue}
+                              onChange={(e) => setEditPaymentValue(e.target.value)}
+                              aria-label={
+                                isEn ? 'Payment method' : 'Forma de pagamento do lançamento'
+                              }
+                              className="min-w-[110px]"
+                            >
+                              {getPaymentMethodSelectValue(
+                                row.paymentMethod,
+                                row.notes,
+                                performancePrefs.customPaymentMethods,
+                              ) === CURRENT_PAYMENT_VALUE && (
+                                <option value={CURRENT_PAYMENT_VALUE}>
+                                  {extractCustomPaymentName(row.notes)}
+                                </option>
+                              )}
+                              <PaymentMethodOptions
+                                customMethods={performancePrefs.customPaymentMethods ?? []}
+                              />
+                            </Select>
+                          ) : (
+                            <Badge tone="neutral">
+                              {formatPaymentMethodDisplay(row.paymentMethod, row.notes)}
+                            </Badge>
+                          )}
                         </TableCell>
 
                         <TableCell
@@ -1381,7 +1468,7 @@ export function TransactionsSection({
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
-                                onClick={() => onDeleteTransaction(row.kind, row.id)}
+                                onClick={() => requestDelete(row)}
                                 aria-label={`Excluir ${row.description}`}
                                 title="Excluir"
                                 className="text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
@@ -1391,6 +1478,44 @@ export function TransactionsSection({
                           )}
                         </TableCell>
                       </TableRow>
+                      {hasEditDetails && (
+                        <TableRow className="hover:bg-transparent">
+                          <TableCell colSpan={8} className="pb-3 pt-0">
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
+                              {row.kind === 'EXPENSE' && (
+                                <div className="flex items-center gap-2 text-xs">
+                                  <Switch
+                                    checked={editIsFixed}
+                                    onCheckedChange={setEditIsFixed}
+                                    label={isEn ? 'Fixed bill' : 'Conta Fixa'}
+                                  />
+                                  <span className="font-medium text-[var(--text-secondary)]">
+                                    {isEn ? 'Fixed bill' : 'Conta Fixa'}
+                                  </span>
+                                  {editIsFixed && !row.isFixed && (
+                                    <span className="text-[var(--text-muted)]">{fixedHint}</span>
+                                  )}
+                                </div>
+                              )}
+                              {isBusinessWorkspace && (
+                                <div className="w-64">
+                                  <Input
+                                    inputSize="sm"
+                                    type="text"
+                                    list="business-cost-centers"
+                                    maxLength={60}
+                                    value={editCostCenter}
+                                    onChange={(e) => setEditCostCenter(e.target.value)}
+                                    placeholder="Projeto / Centro de Custo…"
+                                    aria-label="Projeto ou centro de custo"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })}
                 </TableBody>
@@ -1418,6 +1543,17 @@ export function TransactionsSection({
         open={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
       />
+
+      {pendingScope && (
+        <RecurrenceScopeDialog
+          action={pendingScope.updates ? 'edit' : 'delete'}
+          description={pendingScope.row.description}
+          forwardChanges={pendingScope.forwardChanges}
+          isEn={isEn}
+          onSelect={confirmScope}
+          onClose={closeScopeDialog}
+        />
+      )}
     </Card>
   );
 }

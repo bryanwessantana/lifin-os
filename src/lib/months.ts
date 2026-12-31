@@ -200,6 +200,38 @@ export function moveDateToMonth(isoDate: string | undefined, target: MonthKey, f
   return `${target}-${String(day).padStart(2, '0')}`;
 }
 
+type FixedExpenseRef = Pick<
+  ExpenseItem,
+  'description' | 'category' | 'isFixed' | 'fixedBillId'
+>;
+
+function hasSameNameAndCategory(a: FixedExpenseRef, b: FixedExpenseRef): boolean {
+  return (
+    a.category === b.category &&
+    a.description.trim().toLowerCase() === b.description.trim().toLowerCase()
+  );
+}
+
+/**
+ * Indica se dois lançamentos pertencem à mesma série de Conta Fixa. `fixedBillId` funciona
+ * como `recurrenceGroupId`; ids sem o prefixo `rec-` (importação de planilha) podem se
+ * repetir entre importações, então também exigem a mesma descrição e categoria.
+ */
+export function isSameFixedSeries(a: FixedExpenseRef, b: FixedExpenseRef): boolean {
+  if (a.fixedBillId && b.fixedBillId) {
+    return (
+      a.fixedBillId === b.fixedBillId &&
+      (a.fixedBillId.startsWith('rec-') || hasSameNameAndCategory(a, b))
+    );
+  }
+  return a.isFixed && b.isFixed && hasSameNameAndCategory(a, b);
+}
+
+/** Versão mais ampla, usada para não duplicar uma conta que o mês já possui. */
+export function isSameFixedExpense(a: FixedExpenseRef, b: FixedExpenseRef): boolean {
+  return isSameFixedSeries(a, b) || (a.isFixed && b.isFixed && hasSameNameAndCategory(a, b));
+}
+
 export type PlanMonthMode = 'blank' | 'copy-recurring' | 'template';
 
 export interface PlanMonthTemplateInput {
@@ -230,6 +262,7 @@ export interface PlanMonthPreview {
  * - `copy-recurring`: copia entradas planejadas + saídas fixas do mês de origem
  *    e as contas fixas ativas do cadastro (`fixedBills`) que ainda não estejam presentes;
  * - `template`: aplica um template de mês.
+ * Contas fixas que o mês alvo já possui (ex.: projetadas pela recorrência) não são duplicadas.
  * Tudo nasce como PENDENTE/planejado no mês alvo.
  */
 export function buildPlannedMonthEntries(
@@ -242,6 +275,7 @@ export function buildPlannedMonthEntries(
   let expenses: ExpenseItem[] = [];
 
   if (options.mode === 'copy-recurring') {
+    const existing = options.replaceExisting ? [] : (data.months[target]?.expenses ?? []);
     const source = data.months[options.sourceKey ?? shiftMonthKey(target, -1)];
     if (source) {
       incomes = source.incomes
@@ -260,6 +294,7 @@ export function buildPlannedMonthEntries(
           (exp) =>
             exp.isFixed &&
             !exp.goalMovementId &&
+            !existing.some((e) => isSameFixedExpense(e, exp)) &&
             (!exp.installment || exp.installment.current < exp.installment.total),
         )
         .map((exp, idx) => ({
@@ -279,8 +314,9 @@ export function buildPlannedMonthEntries(
         }));
     }
 
-    const presentBillIds = new Set(expenses.map((e) => e.fixedBillId).filter(Boolean));
-    const presentDescriptions = new Set(expenses.map((e) => e.description.toLowerCase()));
+    const present = [...expenses, ...existing.filter((e) => e.isFixed)];
+    const presentBillIds = new Set(present.map((e) => e.fixedBillId).filter(Boolean));
+    const presentDescriptions = new Set(present.map((e) => e.description.toLowerCase()));
     data.fixedBills
       .filter(
         (bill) =>
