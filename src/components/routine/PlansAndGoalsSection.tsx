@@ -109,7 +109,9 @@ export function PlansAndGoalsSection({
     deleteRoadmapSubMilestone,
     performancePrefs,
     updatePerformancePrefs,
+    accountProfile,
   } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('TREINOS');
   const [isNewPlanOpen, setIsNewPlanOpen] = useState(false);
@@ -220,10 +222,18 @@ export function PlansAndGoalsSection({
     <Card>
       <CardHeader
         icon={<Dumbbell />}
-        title="Planos de Treino, Estudos & Metas de Performance"
-        description="Acompanhe fichas de treino, trilhas de estudo e metas com roadmap visual até a linha de chegada."
+        title={
+          isEn
+            ? 'Workouts, Studies & Performance Goals'
+            : 'Planos de Treino, Estudos & Metas de Performance'
+        }
+        description={
+          isEn
+            ? 'Track workout sheets, study tracks, and goals with a visual roadmap.'
+            : 'Acompanhe fichas de treino, trilhas de estudo e metas com roadmap visual até a linha de chegada.'
+        }
         actions={
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
             <Tabs
               value={activeTab}
               onValueChange={(v) => {
@@ -231,12 +241,24 @@ export function PlansAndGoalsSection({
                 setIsNewPlanOpen(false);
                 setIsNewGoalOpen(false);
               }}
-              className="space-y-0"
+              className="w-full space-y-0 sm:w-auto"
             >
-              <TabsList aria-label="Seções de planos e metas">
-                <TabsTrigger value="TREINOS">Treinos</TabsTrigger>
-                <TabsTrigger value="ESTUDOS">Estudos</TabsTrigger>
-                <TabsTrigger value="METAS">Metas de Performance</TabsTrigger>
+              <TabsList
+                aria-label={isEn ? 'Plans and goals sections' : 'Seções de planos e metas'}
+                className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto"
+              >
+                <TabsTrigger value="TREINOS" className="w-full justify-center px-2 text-xs sm:w-auto sm:px-3">
+                  {isEn ? 'Workouts' : 'Treinos'}
+                </TabsTrigger>
+                <TabsTrigger value="ESTUDOS" className="w-full justify-center px-2 text-xs sm:w-auto sm:px-3">
+                  {isEn ? 'Studies' : 'Estudos'}
+                </TabsTrigger>
+                <TabsTrigger value="METAS" className="w-full justify-center px-1.5 text-xs sm:w-auto sm:px-3">
+                  <span className="sm:hidden">{isEn ? 'Goals' : 'Metas'}</span>
+                  <span className="hidden sm:inline">
+                    {isEn ? 'Performance Goals' : 'Metas de Performance'}
+                  </span>
+                </TabsTrigger>
               </TabsList>
             </Tabs>
 
@@ -244,6 +266,7 @@ export function PlansAndGoalsSection({
               <Button
                 variant={isNewGoalOpen ? 'outline' : 'primary'}
                 size="sm"
+                className="w-full justify-center sm:w-auto"
                 onClick={() => setIsNewGoalOpen((prev) => !prev)}
                 icon={
                   isNewGoalOpen ? (
@@ -253,12 +276,13 @@ export function PlansAndGoalsSection({
                   )
                 }
               >
-                {isNewGoalOpen ? 'Fechar' : 'Nova meta'}
+                {isNewGoalOpen ? (isEn ? 'Close' : 'Fechar') : isEn ? 'New goal' : 'Nova meta'}
               </Button>
             ) : (
               <Button
                 variant={isNewPlanOpen ? 'outline' : 'primary'}
                 size="sm"
+                className="w-full justify-center sm:w-auto"
                 onClick={() => setIsNewPlanOpen((prev) => !prev)}
                 icon={
                   isNewPlanOpen ? (
@@ -269,10 +293,16 @@ export function PlansAndGoalsSection({
                 }
               >
                 {isNewPlanOpen
-                  ? 'Fechar'
+                  ? isEn
+                    ? 'Close'
+                    : 'Fechar'
                   : activeTab === 'TREINOS'
-                    ? 'Novo treino'
-                    : 'Novo estudo'}
+                    ? isEn
+                      ? 'New workout'
+                      : 'Novo treino'
+                    : isEn
+                      ? 'New study'
+                      : 'Novo estudo'}
               </Button>
             )}
           </div>
@@ -498,8 +528,12 @@ export function PlansAndGoalsSection({
               <EmptyState
                 compact
                 icon={<Dumbbell />}
-                title="Nenhum plano de treino cadastrado"
-                description="Monte suas fichas de musculação, cardio ou esporte com séries, repetições, tempo e carga."
+                title={isEn ? 'No workout plans yet' : 'Nenhum plano de treino cadastrado'}
+                description={
+                  isEn
+                    ? 'Build your gym, cardio, or sports sheets with sets, reps, time, and load.'
+                    : 'Monte suas fichas de musculação, cardio ou esporte com séries, repetições, tempo e carga.'
+                }
                 action={
                   <Button
                     variant="primary"
@@ -507,7 +541,7 @@ export function PlansAndGoalsSection({
                     onClick={() => setIsNewPlanOpen(true)}
                     icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                   >
-                    Novo treino
+                    {isEn ? 'New workout' : 'Novo treino'}
                   </Button>
                 }
               />
@@ -537,8 +571,12 @@ export function PlansAndGoalsSection({
               <EmptyState
                 compact
                 icon={<BookOpen />}
-                title="Nenhum plano de estudos cadastrado"
-                description="Organize cursos, faculdade, idiomas ou projetos pessoais em blocos de aprendizado."
+                title={isEn ? 'No study plans yet' : 'Nenhum plano de estudos cadastrado'}
+                description={
+                  isEn
+                    ? 'Organize courses, college, languages, or personal projects into study blocks.'
+                    : 'Organize cursos, faculdade, idiomas ou projetos pessoais em blocos de aprendizado.'
+                }
                 action={
                   <Button
                     variant="primary"
@@ -546,7 +584,7 @@ export function PlansAndGoalsSection({
                     onClick={() => setIsNewPlanOpen(true)}
                     icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                   >
-                    Novo estudo
+                    {isEn ? 'New study' : 'Novo estudo'}
                   </Button>
                 }
               />
@@ -576,8 +614,12 @@ export function PlansAndGoalsSection({
               <EmptyState
                 compact
                 icon={<Target />}
-                title="Nenhuma meta de performance cadastrada"
-                description="Defina metas mensuráveis de saúde, carreira, estudos ou finanças com prazo claro."
+                title={isEn ? 'No performance goals yet' : 'Nenhuma meta de performance cadastrada'}
+                description={
+                  isEn
+                    ? 'Define measurable health, career, study, or financial goals with clear deadlines.'
+                    : 'Defina metas mensuráveis de saúde, carreira, estudos ou finanças com prazo claro.'
+                }
                 action={
                   <Button
                     variant="primary"
@@ -585,7 +627,7 @@ export function PlansAndGoalsSection({
                     onClick={() => setIsNewGoalOpen(true)}
                     icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                   >
-                    Nova meta
+                    {isEn ? 'New goal' : 'Nova meta'}
                   </Button>
                 }
               />

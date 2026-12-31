@@ -279,6 +279,7 @@ interface AnnualMultiChartProps {
   selectedMonthKey: MonthKey;
   seriesColors?: Partial<DashboardSeriesColors>;
   onSelectMonth?: (monthKey: MonthKey) => void;
+  language?: 'pt-BR' | 'en';
 }
 
 export function AnnualMultiChart({
@@ -287,7 +288,9 @@ export function AnnualMultiChart({
   selectedMonthKey,
   seriesColors,
   onSelectMonth,
+  language = 'pt-BR',
 }: AnnualMultiChartProps) {
+  const isEn = language === 'en';
   const colors: DashboardSeriesColors = {
     incomes: seriesColors?.incomes || DEFAULT_SERIES_COLORS.incomes,
     expenses: seriesColors?.expenses || DEFAULT_SERIES_COLORS.expenses,
@@ -306,13 +309,15 @@ export function AnnualMultiChart({
             <BarChart3 className="h-5 w-5" aria-hidden="true" />
           </span>
           <p className="text-sm font-medium text-[var(--text-primary)]">
-            Nenhum lançamento registrado neste ano
+            {isEn ? 'No transactions recorded this year' : 'Nenhum lançamento registrado neste ano'}
           </p>
           <p className="max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
-            Adicione entradas ou saídas em qualquer mês para acompanhar a evolução anual.
+            {isEn
+              ? 'Add income or expenses in any month to track your annual evolution.'
+              : 'Adicione entradas ou saídas em qualquer mês para acompanhar a evolução anual.'}
           </p>
         </div>
-        <AnnualLegend colors={colors} />
+        <AnnualLegend colors={colors} isEn={isEn} />
       </div>
     );
   }
@@ -520,25 +525,25 @@ export function AnnualMultiChart({
         </svg>
       </div>
 
-      <AnnualLegend colors={colors} />
+      <AnnualLegend colors={colors} isEn={isEn} />
     </div>
   );
 }
 
-function AnnualLegend({ colors }: { colors: DashboardSeriesColors }) {
+function AnnualLegend({ colors, isEn = false }: { colors: DashboardSeriesColors; isEn?: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-4 text-xs text-[var(--text-secondary)]">
       <span className="inline-flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.incomes }} />
-        Entradas
+        {isEn ? 'Income' : 'Entradas'}
       </span>
       <span className="inline-flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.expenses }} />
-        Saídas
+        {isEn ? 'Expenses' : 'Saídas'}
       </span>
       <span className="inline-flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors.surplus }} />
-        Sobra
+        {isEn ? 'Surplus' : 'Sobra'}
       </span>
     </div>
   );

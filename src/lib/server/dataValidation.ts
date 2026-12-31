@@ -1438,10 +1438,14 @@ export function validatePreferencesPatch(body: unknown): ValidationResult<Prefer
   if (body.avatarUrl !== undefined) {
     if (body.avatarUrl === null || body.avatarUrl === '') {
       profile.avatarUrl = null;
-    } else if (typeof body.avatarUrl === 'string' && isSafeAvatarSrc(body.avatarUrl)) {
+    } else if (
+      typeof body.avatarUrl === 'string' &&
+      body.avatarUrl.length <= 200_000 &&
+      isSafeAvatarSrc(body.avatarUrl)
+    ) {
       profile.avatarUrl = body.avatarUrl;
     } else {
-      return { ok: false, error: 'avatarUrl inválida.' };
+      return { ok: false, error: 'avatarUrl inválida ou acima do limite.' };
     }
   }
 

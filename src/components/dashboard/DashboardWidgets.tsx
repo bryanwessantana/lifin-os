@@ -2,6 +2,7 @@
 
 import { ChartLine, ChartPie, CreditCard, HeartPulse } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { useLifeOs } from '@/context/LifeOsContext';
 import type {
   AnnualMonthPoint,
   BudgetHealth,
@@ -85,18 +86,20 @@ export function BudgetHealthWidget({
   onChangeChartType,
   className,
 }: BudgetHealthWidgetProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const expenseColor = seriesColors?.expenses || DEFAULT_SERIES_COLORS.expenses;
   const surplusColor = seriesColors?.surplus || DEFAULT_SERIES_COLORS.surplus;
 
   const chartItems: ChartDatum[] = [
     {
-      label: 'Gasto do Mês',
+      label: isEn ? 'Month Expenses' : 'Gasto do Mês',
       value: health.totalExpenses,
       percent: health.spentPercent,
       color: health.isOverBudget ? '#f43f5e' : expenseColor,
     },
     {
-      label: 'Restante Livre',
+      label: isEn ? 'Free Remaining' : 'Restante Livre',
       value: Math.max(0, health.remainingToSpend),
       percent: health.remainingPercent,
       color: surplusColor,
@@ -116,21 +119,23 @@ export function BudgetHealthWidget({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
             <HeartPulse className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-            Saúde do Orçamento
+            {isEn ? 'Budget Health' : 'Saúde do Orçamento'}
           </h3>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Comprometimento das entradas no mês selecionado
+            {isEn
+              ? 'Income commitment for the selected month'
+              : 'Comprometimento das entradas no mês selecionado'}
           </p>
         </div>
 
         <ChartModeTabs<BudgetHealthChartType>
-          ariaLabel="Modo de visualização da saúde do orçamento"
+          ariaLabel={isEn ? 'Budget health chart mode' : 'Modo de visualização da saúde do orçamento'}
           value={chartType}
           options={[
-            { value: 'donut', label: 'Rosca' },
-            { value: 'pie', label: 'Pizza' },
+            { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+            { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
             { value: 'radial', label: 'Radial' },
-            { value: 'bar', label: 'Barra' },
+            { value: 'bar', label: isEn ? 'Bar' : 'Barra' },
             { value: 'kpi', label: 'KPI' },
           ]}
           onChange={onChangeChartType}
@@ -142,8 +147,12 @@ export function BudgetHealthWidget({
           <EmptyState
             compact
             icon={<HeartPulse />}
-            title="Sem movimentações neste mês"
-            description="Adicione entradas ou despesas para acompanhar o comprometimento do seu orçamento."
+            title={isEn ? 'No activity this month' : 'Sem movimentações neste mês'}
+            description={
+              isEn
+                ? 'Add income or expenses to track your budget commitment.'
+                : 'Adicione entradas ou despesas para acompanhar o comprometimento do seu orçamento.'
+            }
           />
         ) : (
           <>
@@ -254,6 +263,8 @@ export function PaymentMethodsWidget({
   onChangeChartType,
   className,
 }: PaymentMethodsWidgetProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const items: ChartDatum[] = slices.map((s) => ({
     label: s.label,
     value: s.amount,
@@ -272,22 +283,24 @@ export function PaymentMethodsWidget({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
             <CreditCard className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-            Meios de Pagamento
+            {isEn ? 'Payment Methods' : 'Meios de Pagamento'}
           </h3>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Débito, Crédito, VR + VT e Pix / Outros
+            {isEn
+              ? 'Debit, Credit, Meal/Transit, and Pix / Other'
+              : 'Débito, Crédito, VR + VT e Pix / Outros'}
           </p>
         </div>
 
         <ChartModeTabs<PaymentMethodsChartType>
-          ariaLabel="Modo de visualização dos meios de pagamento"
+          ariaLabel={isEn ? 'Payment methods chart mode' : 'Modo de visualização dos meios de pagamento'}
           value={chartType}
           options={[
-            { value: 'bar', label: 'Barras' },
-            { value: 'donut', label: 'Rosca' },
-            { value: 'pie', label: 'Pizza' },
+            { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
+            { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+            { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
             { value: 'radial', label: 'Radial' },
-            { value: 'column', label: 'Colunas' },
+            { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
           ]}
           onChange={onChangeChartType}
         />
@@ -298,8 +311,12 @@ export function PaymentMethodsWidget({
           <EmptyState
             compact
             icon={<CreditCard />}
-            title="Sem gastos registrados neste mês"
-            description="Lance despesas para visualizar a distribuição entre Débito, Crédito, VR/VT e Pix."
+            title={isEn ? 'No expenses recorded this month' : 'Sem gastos registrados neste mês'}
+            description={
+              isEn
+                ? 'Log expenses to see the breakdown across Debit, Credit, Meal/Transit, and Pix.'
+                : 'Lance despesas para visualizar a distribuição entre Débito, Crédito, VR/VT e Pix.'
+            }
           />
         ) : (
           <>
@@ -307,7 +324,7 @@ export function PaymentMethodsWidget({
             {chartType === 'donut' && (
               <DonutChart
                 items={items}
-                centerLabel="Total Saídas"
+                centerLabel={isEn ? 'Total Expenses' : 'Total Saídas'}
                 centerValue={formatBRL(totalExpenses)}
               />
             )}
@@ -336,6 +353,8 @@ export function CategoryAllocationWidget({
   onChangeChartType,
   className,
 }: CategoryAllocationWidgetProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
   const topItems: ChartDatum[] = categories.slice(0, 7).map((c) => ({
     label: c.category,
     value: c.amount,
@@ -354,22 +373,24 @@ export function CategoryAllocationWidget({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
             <ChartPie className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-            Alocação por Categorias
+            {isEn ? 'Category Allocation' : 'Alocação por Categorias'}
           </h3>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Principais categorias de gasto no mês selecionado
+            {isEn
+              ? 'Top spending categories for the selected month'
+              : 'Principais categorias de gasto no mês selecionado'}
           </p>
         </div>
 
         <ChartModeTabs<CategoryAllocationChartType>
-          ariaLabel="Modo de visualização da alocação por categorias"
+          ariaLabel={isEn ? 'Category allocation chart mode' : 'Modo de visualização da alocação por categorias'}
           value={chartType}
           options={[
-            { value: 'donut', label: 'Rosca' },
-            { value: 'pie', label: 'Pizza' },
+            { value: 'donut', label: isEn ? 'Donut' : 'Rosca' },
+            { value: 'pie', label: isEn ? 'Pie' : 'Pizza' },
             { value: 'radial', label: 'Radial' },
-            { value: 'bar', label: 'Barras' },
-            { value: 'column', label: 'Colunas' },
+            { value: 'bar', label: isEn ? 'Bars' : 'Barras' },
+            { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
           ]}
           onChange={onChangeChartType}
         />
@@ -380,15 +401,19 @@ export function CategoryAllocationWidget({
           <EmptyState
             compact
             icon={<ChartPie />}
-            title="Sem gastos por categoria neste mês"
-            description="Registre suas despesas para identificar onde está concentrado o seu orçamento."
+            title={isEn ? 'No category spending this month' : 'Sem gastos por categoria neste mês'}
+            description={
+              isEn
+                ? 'Record your expenses to see where your budget is concentrated.'
+                : 'Registre suas despesas para identificar onde está concentrado o seu orçamento.'
+            }
           />
         ) : (
           <>
             {chartType === 'donut' && (
               <DonutChart
                 items={topItems}
-                centerLabel="Gastos"
+                centerLabel={isEn ? 'Expenses' : 'Gastos'}
                 centerValue={formatBRL(totalExpenses)}
               />
             )}
@@ -424,6 +449,9 @@ export function AnnualEvolutionWidget({
   onSelectMonth,
   className,
 }: AnnualEvolutionWidgetProps) {
+  const { accountProfile } = useLifeOs();
+  const isEn = accountProfile.language === 'en';
+
   return (
     <section
       className={cn(
@@ -435,20 +463,22 @@ export function AnnualEvolutionWidget({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
             <ChartLine className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
-            Evolução Anual ({year} · Jan–Dez)
+            {isEn ? `Annual Evolution (${year} · Jan–Dec)` : `Evolução Anual (${year} · Jan–Dez)`}
           </h3>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Comparativo de Entradas, Saídas e Sobra — clique em um mês para selecionar
+            {isEn
+              ? 'Income, expenses, and surplus comparison — click a month to select'
+              : 'Comparativo de Entradas, Saídas e Sobra — clique em um mês para selecionar'}
           </p>
         </div>
 
         <ChartModeTabs<AnnualEvolutionChartType>
-          ariaLabel="Modo de visualização da evolução anual"
+          ariaLabel={isEn ? 'Annual evolution chart mode' : 'Modo de visualização da evolução anual'}
           value={chartType}
           options={[
-            { value: 'column', label: 'Colunas' },
-            { value: 'line', label: 'Linhas' },
-            { value: 'area', label: 'Área' },
+            { value: 'column', label: isEn ? 'Columns' : 'Colunas' },
+            { value: 'line', label: isEn ? 'Lines' : 'Linhas' },
+            { value: 'area', label: isEn ? 'Area' : 'Área' },
           ]}
           onChange={onChangeChartType}
         />
@@ -461,6 +491,7 @@ export function AnnualEvolutionWidget({
           selectedMonthKey={selectedMonthKey}
           seriesColors={seriesColors}
           onSelectMonth={onSelectMonth}
+          language={accountProfile.language}
         />
       </div>
     </section>

@@ -74,9 +74,15 @@ function getMilestoneProgressFraction(ms: RoadmapMilestone): number {
 }
 
 function buildWindingRoadGeometry(countWithFinish: number) {
-  const svgWidth = Math.max(640, countWithFinish * 170);
+  const isCompact = countWithFinish <= 3;
+  const svgWidth =
+    countWithFinish <= 2
+      ? 340
+      : countWithFinish === 3
+        ? 440
+        : Math.max(580, countWithFinish * 170);
   const svgHeight = 200;
-  const padX = 70;
+  const padX = isCompact ? 64 : 70;
   const usableWidth = svgWidth - padX * 2;
   const stepX = countWithFinish > 1 ? usableWidth / (countWithFinish - 1) : 0;
 
@@ -235,7 +241,7 @@ export function VisualRoadmap({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2">
           <MapIcon className="h-4 w-4 text-amber-500" aria-hidden="true" />
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -245,13 +251,14 @@ export function VisualRoadmap({
         {onAddPhase && (
           <Button
             variant={isAddingPhase ? 'outline' : 'secondary'}
-            size="xs"
+            size="sm"
+            className="w-full justify-center sm:w-auto"
             onClick={() => setIsAddingPhase((prev) => !prev)}
             icon={
               isAddingPhase ? (
-                <X className="h-3 w-3" aria-hidden="true" />
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
-                <Plus className="h-3 w-3" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               )
             }
           >
@@ -525,13 +532,22 @@ export function VisualRoadmap({
                   }
                 />
               ) : (
-                <div className="overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3 sm:p-5">
+                <div
+                  className={cn(
+                    'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 p-3 sm:p-5',
+                    totalMilestones > 2 ? 'overflow-x-auto' : 'overflow-hidden',
+                  )}
+                >
                   <div
-                    className="relative mx-auto"
-                    style={{
-                      minWidth: `${Math.min(geometry.svgWidth, 580)}px`,
-                      maxWidth: `${geometry.svgWidth}px`,
-                    }}
+                    className="relative mx-auto w-full"
+                    style={
+                      totalMilestones <= 2
+                        ? { maxWidth: `${geometry.svgWidth}px` }
+                        : {
+                            minWidth: `${Math.min(geometry.svgWidth, 520)}px`,
+                            maxWidth: `${geometry.svgWidth}px`,
+                          }
+                    }
                   >
                     <svg
                       viewBox={`0 0 ${geometry.svgWidth} ${geometry.svgHeight}`}
@@ -1016,7 +1032,7 @@ export function VisualRoadmap({
               {onAddMilestone && (
                 <form
                   onSubmit={handleCreateMilestone}
-                  className="flex flex-wrap items-center gap-2"
+                  className="flex flex-col gap-2 sm:flex-row sm:items-center"
                 >
                   <Input
                     inputSize="sm"
@@ -1030,13 +1046,14 @@ export function VisualRoadmap({
                         : `Adicionar marco em "${activePhase.title}"…`
                     }
                     aria-label={isEn ? 'New milestone' : 'Novo marco do roadmap'}
-                    className="min-w-[200px] flex-1"
+                    className="w-full sm:min-w-[200px] sm:flex-1"
                   />
                   <Button
                     type="submit"
                     variant="secondary"
                     size="sm"
                     disabled={!newMilestoneTitle.trim()}
+                    className="w-full justify-center sm:w-auto"
                     icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                   >
                     {t(lang, 'roadmap.addMilestone')}

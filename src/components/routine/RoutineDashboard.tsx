@@ -70,30 +70,44 @@ export function RoutineDashboard({ view = 'focus' }: { view?: RoutineView }) {
 
   return (
     <PageContainer>
-      {/* Barra unificada: Abas à esquerda | Intervalo Seg–Dom clicável + Restaurar à direita */}
+      {/* Barra unificada: Abas (3 colunas no mobile sem corte) à esquerda | Intervalo Seg–Dom clicável + Restaurar à direita */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-[var(--shadow-card)] lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <nav
-            aria-label="Seções da Rotina"
-            className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            aria-label={accountProfile.language === 'en' ? 'Routine sections' : 'Seções da Rotina'}
+            className="grid w-full grid-cols-3 gap-1 sm:flex sm:w-auto sm:items-center"
           >
             {ROUTINE_TABS.map((tab) => {
               const active = view === tab.id;
               const Icon = tab.icon;
+              const isEn = accountProfile.language === 'en';
+              const shortLabel =
+                tab.id === 'focus'
+                  ? isEn
+                    ? 'Focus'
+                    : 'Foco'
+                  : tab.id === 'schedule'
+                    ? isEn
+                      ? 'Grid'
+                      : 'Grade'
+                    : isEn
+                      ? 'Plans'
+                      : 'Treinos';
               return (
                 <Link
                   key={tab.id}
                   href={tab.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'inline-flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm',
+                    'inline-flex min-h-[38px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition-colors sm:justify-start sm:gap-2 sm:px-3 sm:py-1.5 sm:text-sm',
                     active
                       ? 'bg-[#111827] text-white shadow-xs dark:bg-[var(--bg-subtle)] dark:text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]',
                   )}
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{wsCopy.routineTabs[tab.id]}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+                  <span className="truncate sm:hidden">{shortLabel}</span>
+                  <span className="hidden truncate sm:inline">{wsCopy.routineTabs[tab.id]}</span>
                 </Link>
               );
             })}

@@ -1,57 +1,67 @@
 # Segurança — LiFin OS
 
-Este documento detalha as práticas de segurança implementadas no **LiFin OS** e os requisitos obrigatórios para a evolução do sistema para produção multi-usuário (v1).
+Este documento detalha os controles de segurança implementados no **LiFin OS (v0.2.x)** para autenticação, criptografia de credenciais, isolamento multi-tenant, validação de IA, upload de arquivos e cabeçalhos HTTP.
 
 ---
 
 ## 1. Política de Segredos e Variáveis de Ambiente
 
-- **Nenhum segredo no repositório**: arquivos `.env*` são ignorados pelo `.gitignore`, mantendo apenas `.env.example` versionado como referência.
-- **Estado atual**: as variáveis em `.env.example` (`NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_MICROSOFT_CLIENT_ID`, `NEXT_PUBLIC_APPLE_SERVICES_ID`) são identificadores públicos opcionais.
-- **Regra para chaves privadas**: tokens de API de IA, *client secrets* de OAuth, chaves de banco de dados e segredos de assinatura **nunca** devem usar o prefixo `NEXT_PUBLIC_` e devem permanecer exclusivamente em variáveis de ambiente *server-side*.
+- **Nenhum segredo no repositório**: `.env*` é ignorado pelo `.gitignore`; apenas `.env.example` permanece versionado como referência.
+- **Separação estrita cliente vs. servidor**: `DATABASE_URL`, `AUTH_SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`, `*_CLIENT_SECRET`, chaves de IA (`GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` e credenciais de e-mail/bancos **nunca** usam o prefixo `NEXT_PUBLIC_` e são lidas exclusivamente em módulos server-only.
+- **Bloqueio de Demo em Produção**: `NEXT_PUBLIC_ALLOW_LOCAL_DEMO` tem padrão `false`, impedindo fallback automático para `localStorage` demo quando não há sessão válida.
 
 ---
 
-## 2. Validação Estrita de Ações da IA (Preview & Undo)
+## 2. Autenticação OAuth 2.0, PKCE e Sessões `httpOnly`
 
-O Copiloto IA (`src/lib/assistantActions.ts` e `src/components/assistant/AssistantDrawer.tsx`) segue o princípio de **menor privilégio e confirmação humana**:
+Implementado em `src/lib/server/auth.ts`, `src/lib/server/authPrimitives.ts`, `src/app/api/auth/*` e `src/app/api/oauth/callback/[provider]/route.ts`:
 
-1. **Whitelist de tipos e enums**: toda saída de motor de IA (local ou remoto) deve passar por `parseAssistantActions`, que restringe ações a tipos conhecidos (ex.: `transaction.add`, etc.) e valida enums (`PAYMENT_METHODS`, `INCOME_CATEGORIES`, `EXPENSE_CATEGORIES`, `ROUTINE_CATEGORIES`, `PRIORITIES`, `GOAL_STATUSES`, `PLAN_MODES`, `STATUSES`).
-2. **Limites numéricos e de texto**: valores monetários são limitados (`MAX_AMOUNT = 10_000_000`) e textos são truncados/validados (`MAX_TEXT = 120`), prevenindo payloads abusivos.
-3. **Validação referencial**: `validateAction` verifica se referências (metas, meses, categorias) existem antes de exibir a ação.
-4. **Prévia obrigatória + Undo**: nenhuma mutação é aplicada automaticamente; o usuário visualiza a prévia (`previewAction`), confirma explicitamente e pode reverter via pilha de Undo em uma única operação atômica.
-
----
-
-## 3. Limites de Upload e Parsing Seguro
-
-- **Planilhas `.xlsx` (`src/lib/excelImporter.ts` e `src/lib/excelWorkerClient.ts`)**:
-  - Tamanho máximo rígido de `10 MB` (`MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024`), verificado antes da leitura e novamente no parser.
-  - Execução isolada em Web Worker (`src/workers/excelParser.worker.ts`) para evitar congelamento da interface.
-- **Backups `.json` (`src/lib/jsonBackup.ts`)**:
-  - Tamanho máximo de `10 MB` (`MAX_BACKUP_JSON_BYTES = 10 * 1024 * 1024`).
-  - Validação estrutural de `schemaVersion`, `app === 'lifin-os'` e campos obrigatórios antes da restauração.
+1. **Princípio do menor privilégio**: o login inicial com Google ou Microsoft 365 solicita apenas identidade (`openid email profile`); permissões de calendário, e-mail e tarefas são solicitadas apenas de forma incremental em `/settings/integrations`.
+2. **Authorization Code Flow + PKCE (S256)**: `state` aleatório e `code_verifier`/`code_challenge` S256 são armazenados em cookie temporário assinado (`httpOnly`, `SameSite=Lax`, `Secure` em produção, TTL de 15 min) e validados em tempo constante (`timingSafeEqual`) no callback.
+3. **Sessões opacas com hash SHA-256**: o cookie de sessão (`__Host-lifin_session` em HTTPS / `lifin_session` em dev HTTP) guarda token aleatório de 256 bits, enquanto o banco (`sessions`) armazena apenas `session_token_hash` (SHA-256).
+4. **Proteção contra Open Redirect e Host Mismatch**: `sanitizeNextPath` bloqueia redirecionamentos externos e `resolveRequestOrigin` mantém paridade de `redirect_uri` entre `/start` e `/callback`.
 
 ---
 
-## 4. Cabeçalhos HTTP de Segurança (`next.config.ts`)
+## 3. Criptografia `AES-256-GCM` para Tokens OAuth e Chaves BYOK
 
-O arquivo `next.config.ts` configura `poweredByHeader: false` e aplica os seguintes cabeçalhos em todas as rotas (`/(.*)`):
+Implementado em `src/lib/server/crypto.ts`:
 
-- `X-Content-Type-Options: nosniff`
-- `X-Frame-Options: SAMEORIGIN`
-- `Referrer-Policy: strict-origin-when-cross-origin`
-- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
-
-> **Nota para produção:** ao publicar em domínio próprio, adicionar `Strict-Transport-Security` (HSTS) e `Content-Security-Policy` (CSP) ajustada às origens permitidas.
+- Tokens OAuth de integrações (`access_token`, `refresh_token` de Google Calendar, Gmail, Google Tasks e Microsoft 365) e chaves BYOK de IA são cifrados com **AES-256-GCM** usando chave derivada de `TOKEN_ENCRYPTION_KEY`, envelope versionado (`encryption_key_version`), IV aleatório e **AAD vinculada ao dono e à integração (`"${userId}:${integrationId}"`)**.
+- **Serialização por whitelist**: `serializeIntegrationConnection` (`src/lib/server/integrationsHelper.ts`) nunca expõe ciphertexts, IV ou authTag — apenas metadados seguros e o booleano `hasRefreshToken`.
+- **Chaves BYOK de IA**: `GET /api/integrations/ai` retorna apenas máscara segura (ex.: `gsk_••••1234`), `supportsVision` e modelo ativo; a chave real só existe em memória no servidor durante a chamada ao provedor.
+- **Revogação**: `POST /api/integrations/disconnect/[integrationId]` tenta revogar o token no provedor (*best-effort*), limpa os campos cifrados e marca a conexão como `revoked`.
 
 ---
 
-## 5. Requisitos de OAuth e Sessão `httpOnly` para v1
+## 4. Isolamento Multi-Tenant, Workspaces e Exclusão de Conta
 
-Na fase atual, o login e os fluxos OAuth (`src/lib/oauth.ts`, `src/lib/authProviders.ts`) operam em modo local/simulado no navegador. Para a v1 em produção:
+- **Autorização em toda API**: todos os handlers em `/api/data/*`, `/api/integrations/*`, `/api/workspaces/*`, `/api/banks/*`, `/api/stripe/*`, `/api/billing/*` e `/api/account` exigem `requireSession(request)` e filtram consultas/mutações por `auth.session.userId`.
+- **Papéis em Workspaces Business**: operações de equipe (`/api/workspaces/[id]/members`, `/api/workspaces/[id]/invites`) validam associação ativa e privilégios (`owner` / `admin` / `member`).
+- **Webhooks Stripe**: `POST /api/stripe/webhook` valida assinatura criptográfica via `stripe.webhooks.constructEvent` com `STRIPE_WEBHOOK_SECRET` antes de alterar `subscriptions`.
+- **Exclusão permanente (`DELETE /api/account`)**: exige sessão autenticada, apaga o registro do usuário com cascata em todas as tabelas relacionadas e invalida o cookie de sessão.
 
-1. **Authorization Code Flow + PKCE**: executar a troca de código por token exclusivamente no backend (`Route Handlers` / servidor), nunca expondo `client_secret` no cliente.
-2. **Cookies de Sessão `httpOnly`**: armazenar sessão autenticada em cookies assinados/criptografados com `httpOnly: true`, `Secure: true`, `SameSite=Lax` (ou `Strict` quando aplicável), substituindo `lifin-os:auth:session:v1` no `localStorage`.
-3. **Validação de `state` e `nonce`**: prevenir ataques de CSRF e *replay* no callback OAuth.
-4. **Autorização Server-Side**: validar sessão e propriedade (`userId`) em todas as APIs, inclusive na verificação de *entitlements* (`plans.ts`).
+---
+
+## 5. Validação Estrita de Ações da IA (Prévia & Desfazer)
+
+O Assistente IA (`/assistant`, `src/lib/assistantActions.ts`, `src/lib/assistantChat.ts`) segue confirmação humana obrigatória:
+
+1. **Whitelist de ações e enums**: todas as propostas (financeiro, rotina e performance) passam por `parseAssistantActions` e `validateAction`, com limites numéricos (`MAX_AMOUNT`) e de tamanho de texto.
+2. **Prévia editável + confirmação + Desfazer**: nenhuma alteração é persistida sem confirmação explícita do usuário; após confirmar, a ação pode ser revertida.
+3. **Bloqueio preventivo de imagens sem visão**: quando `supportsVision === false`, o upload/paste/drop de imagens é bloqueado antes do envio.
+
+---
+
+## 6. Limites de Upload e Cabeçalhos HTTP (`next.config.ts`)
+
+- **Planilhas `.xlsx`**: máximo de `10 MB`, processadas em Web Worker isolado (`excelParser.worker.ts`).
+- **Backups `.json`**: máximo de `10 MB` com validação estrutural rigorosa.
+- **Extratos `.ofx` / `.csv`**: parsing estruturado sem envio do arquivo a terceiros (`ofxAdapter.ts`).
+- **Imagens no Assistente IA**: apenas `JPEG`, `PNG` ou `WEBP` até `4 MB`.
+- **Avatar de perfil**: validação estrita de esquema seguro (`isSafeAvatarSrc`) e limite de tamanho em `PATCH /api/data/preferences`.
+- **Cabeçalhos HTTP (`next.config.ts`, `poweredByHeader: false`)**:
+  - `X-Content-Type-Options: nosniff`
+  - `X-Frame-Options: SAMEORIGIN`
+  - `Referrer-Policy: strict-origin-when-cross-origin`
+  - `Permissions-Policy: camera=(self), microphone=(self), geolocation=()` *(permite microfone/câmera apenas na própria origem para ditado de voz e comprovantes)*

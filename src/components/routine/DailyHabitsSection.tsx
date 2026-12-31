@@ -105,7 +105,13 @@ export function DailyHabitsSection({
               onClick={() => setIsCatsOpen((prev) => !prev)}
               icon={<Palette className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              {isCatsOpen ? 'Ocultar categorias' : 'Categorias'}
+              {isCatsOpen
+                ? isEn
+                  ? 'Hide categories'
+                  : 'Ocultar categorias'
+                : isEn
+                  ? 'Categories'
+                  : 'Categorias'}
             </Button>
             <Button
               variant={isFormOpen ? 'outline' : 'primary'}
@@ -120,7 +126,7 @@ export function DailyHabitsSection({
                 )
               }
             >
-              {isFormOpen ? 'Fechar' : 'Novo hábito'}
+              {isFormOpen ? (isEn ? 'Close' : 'Fechar') : isEn ? 'New habit' : 'Novo hábito'}
             </Button>
           </>
         }

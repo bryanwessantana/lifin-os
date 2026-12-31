@@ -44,6 +44,18 @@ import { useAnimatedPresence } from '@/lib/useAnimatedPresence';
 import type { MonthKey } from '@/types/finance';
 import { MAIN_NAV, SETTINGS_NAV } from './navigation';
 
+const SEARCH_GROUP_LABELS_EN: Record<SearchEntryKind, string> = {
+  action: 'Quick Actions',
+  route: 'Pages',
+  month: 'Months',
+  income: 'Income',
+  expense: 'Expenses',
+  goal: 'Financial Goals',
+  'performance-goal': 'Performance Goals',
+  task: 'Weekly Tasks',
+  habit: 'Daily Habits',
+};
+
 const KIND_ICONS: Record<SearchEntryKind, LucideIcon> = {
   action: Plus,
   route: FileText,
@@ -80,8 +92,10 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
 
   const {
+    accountProfile,
     setCommandPaletteOpen,
     setQuickAddOpen,
     setSelectedMonthKey,
@@ -105,6 +119,8 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
       typeof document !== 'undefined' &&
       document.documentElement.classList.contains('dark'));
 
+  const isEn = accountProfile.language === 'en';
+
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -115,44 +131,79 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
     };
   }, []);
 
+  // Acompanha a altura visível real no iOS/Android quando o teclado virtual abre
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncHeight = () => {
+      if (window.innerWidth < 640) {
+        setVisualViewportHeight(Math.round(vv.height));
+      } else {
+        setVisualViewportHeight(null);
+      }
+    };
+    syncHeight();
+    vv.addEventListener('resize', syncHeight);
+    vv.addEventListener('scroll', syncHeight);
+    return () => {
+      vv.removeEventListener('resize', syncHeight);
+      vv.removeEventListener('scroll', syncHeight);
+    };
+  }, []);
+
   const nextMonth = shiftMonthKey(selectedMonthKey, 1);
   const todayMonth = getCurrentMonthKey();
   const allowDemoActions = isLocalDemoAllowed();
 
   const index = useMemo(() => {
+    const lang = accountProfile.language;
     const actions: SearchEntry[] = [
       {
         id: 'act-assistant',
         kind: 'action',
         actionId: 'assistant',
         title: entitlements.can('aiAssistant')
-          ? 'Abrir Assistente IA'
-          : 'Assistente IA (ativar add-on)',
-        subtitle: 'Pergunte sobre seus dados ou proponha ações com prévia',
-        keywords: 'ia ai copiloto sugestões planejar automação',
+          ? isEn
+            ? 'Open AI Assistant'
+            : 'Abrir Assistente IA'
+          : isEn
+            ? 'AI Assistant (activate add-on)'
+            : 'Assistente IA (ativar add-on)',
+        subtitle: isEn
+          ? 'Ask about your data or propose changes with preview'
+          : 'Pergunte sobre seus dados ou proponha ações com prévia',
+        keywords: 'ia ai copiloto sugestões planejar automação assistant',
       },
       {
         id: 'act-quick-add',
         kind: 'action',
         actionId: 'quick-add',
-        title: 'Captura rápida (Smart Quick Add)',
-        subtitle: 'Ex.: "almoço 35 vr" ou "aporte 500 reserva"',
-        keywords: 'novo adicionar lançamento',
+        title: isEn ? 'Smart Quick Add' : 'Captura rápida (Smart Quick Add)',
+        subtitle: isEn
+          ? 'e.g., "Lunch 35 card" or "Deposit 500 emergency"'
+          : 'Ex.: "almoço 35 vr" ou "aporte 500 reserva"',
+        keywords: 'novo adicionar lançamento quick add new',
       },
       {
         id: 'act-today',
         kind: 'action',
         actionId: 'today',
-        title: `Ir para o mês atual (${getMonthLabel(todayMonth)})`,
-        keywords: 'hoje atual',
+        title: isEn
+          ? `Go to current month (${getMonthLabel(todayMonth, lang)})`
+          : `Ir para o mês atual (${getMonthLabel(todayMonth, lang)})`,
+        keywords: 'hoje atual today current',
       },
       {
         id: 'act-plan-next',
         kind: 'action',
         actionId: 'plan-next',
-        title: `Planejar ${getMonthLabel(nextMonth)}`,
-        subtitle: 'Criar mês futuro por recorrências ou template',
-        keywords: 'planejar criar mês futuro próximo orçamento',
+        title: isEn
+          ? `Plan ${getMonthLabel(nextMonth, lang)}`
+          : `Planejar ${getMonthLabel(nextMonth, lang)}`,
+        subtitle: isEn
+          ? 'Create future month from recurrences or template'
+          : 'Criar mês futuro por recorrências ou template',
+        keywords: 'planejar criar mês futuro próximo orçamento plan month',
       },
       ...(canUndo
         ? [
@@ -160,8 +211,10 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
               id: 'act-undo',
               kind: 'action' as const,
               actionId: 'undo',
-              title: `Desfazer: ${lastUndoLabel ?? 'última ação'}`,
-              keywords: 'voltar ctrl z',
+              title: isEn
+                ? `Undo: ${lastUndoLabel ?? 'last action'}`
+                : `Desfazer: ${lastUndoLabel ?? 'última ação'}`,
+              keywords: 'voltar ctrl z undo',
             },
           ]
         : []),
@@ -169,15 +222,28 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
         id: 'act-theme',
         kind: 'action',
         actionId: 'theme',
-        title: isCurrentlyDark ? 'Mudar para tema claro' : 'Mudar para tema escuro',
-        keywords: 'tema dark light aparência modo claro escuro',
+        title: isCurrentlyDark
+          ? isEn
+            ? 'Switch to light theme'
+            : 'Mudar para tema claro'
+          : isEn
+            ? 'Switch to dark theme'
+            : 'Mudar para tema escuro',
+        keywords: 'tema dark light aparência modo claro escuro theme',
       },
       {
         id: 'act-density',
         kind: 'action',
         actionId: 'density',
-        title: density === 'comfortable' ? 'Densidade compacta' : 'Densidade confortável',
-        keywords: 'aparência espaçamento',
+        title:
+          density === 'comfortable'
+            ? isEn
+              ? 'Compact density'
+              : 'Densidade compacta'
+            : isEn
+              ? 'Comfortable density'
+              : 'Densidade confortável',
+        keywords: 'aparência espaçamento density',
       },
       ...(allowDemoActions
         ? [
@@ -185,9 +251,11 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
               id: 'act-plan',
               kind: 'action' as const,
               actionId: 'plan',
-              title: 'Trocar plano (modo dev)',
-              subtitle: 'Finanças, Rotina, Completo e IA & Automações',
-              keywords: 'plano upgrade assinatura recursos',
+              title: isEn ? 'Switch plan (dev mode)' : 'Trocar plano (modo dev)',
+              subtitle: isEn
+                ? 'Finance, Routine, Complete, and AI & Automations'
+                : 'Finanças, Rotina, Completo e IA & Automações',
+              keywords: 'plano upgrade assinatura recursos plan',
             },
           ]
         : []),
@@ -200,13 +268,19 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
       months.push({
         id: `month-${key}`,
         kind: 'month',
-        title: getMonthLabel(key),
+        title: getMonthLabel(key, lang),
         subtitle:
           count > 0
-            ? `${count} lançamentos`
+            ? isEn
+              ? `${count} transactions`
+              : `${count} lançamentos`
             : rec?.planned
-              ? 'Planejado, sem lançamentos'
-              : 'Sem dados',
+              ? isEn
+                ? 'Planned, no transactions'
+                : 'Planejado, sem lançamentos'
+              : isEn
+                ? 'No data'
+                : 'Sem dados',
         monthKey: key,
         keywords: key,
       });
@@ -217,6 +291,8 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
       ACTION_FEATURES,
     );
   }, [
+    accountProfile.language,
+    isEn,
     financeData,
     routineData,
     canUndo,
@@ -335,9 +411,14 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
   return (
     <div
       className={cn(
-        'fixed inset-0 z-[70] flex items-end justify-center sm:items-start sm:px-4 sm:pt-[14vh]',
+        'fixed inset-0 z-[70] flex h-dvh max-h-dvh items-start justify-center overflow-hidden pt-[env(safe-area-inset-top)] sm:px-4 sm:pt-[14vh]',
         !isVisible && 'pointer-events-none',
       )}
+      style={
+        visualViewportHeight !== null
+          ? { height: `${visualViewportHeight}px`, maxHeight: `${visualViewportHeight}px` }
+          : undefined
+      }
       onKeyDown={onKeyDown}
     >
       {/* Backdrop com blur suave */}
@@ -350,26 +431,21 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
         aria-hidden="true"
       />
 
-      {/* Sheet limpa no mobile (< sm) / modal centralizado no desktop */}
+      {/* Full-height no mobile (< sm) com busca fixa no topo acima do teclado / modal centralizado no desktop */}
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Busca global e comandos"
+        aria-label={isEn ? 'Global search and commands' : 'Busca global e comandos'}
         className={cn(
-          'relative z-10 flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-b-0 border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[72dvh] sm:max-w-xl sm:rounded-2xl sm:border-b sm:pb-0',
+          'relative z-10 flex h-full max-h-full w-full flex-col overflow-hidden rounded-none border-0 bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:h-auto sm:max-h-[72dvh] sm:max-w-xl sm:rounded-2xl sm:border sm:border-[var(--border-subtle)] sm:pb-0',
           'transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
           isVisible
             ? 'translate-y-0 scale-100 opacity-100'
-            : 'translate-y-4 scale-[0.98] opacity-0 sm:translate-y-2',
+            : 'translate-y-2 scale-[0.98] opacity-0',
         )}
       >
-        {/* Alça sutil no mobile sheet */}
-        <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-        </div>
-
-        {/* Barra de busca limpa (sem focus ring azul nativo no input) */}
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 transition-colors focus-within:border-[var(--border-strong)]">
+        {/* Barra de busca fixa no topo (nunca desce para trás do teclado) */}
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 transition-colors focus-within:border-[var(--border-strong)]">
           <Search
             className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
             aria-hidden="true"
@@ -401,7 +477,7 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
                 setActiveIndex(0);
                 inputRef.current?.focus();
               }}
-              aria-label="Limpar busca"
+              aria-label={isEn ? 'Clear search' : 'Limpar busca'}
               className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
@@ -414,7 +490,7 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
             onClick={close}
             className="shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] sm:hidden"
           >
-            Cancelar
+            {isEn ? 'Cancel' : 'Cancelar'}
           </button>
 
           {/* Desktop: tecla Esc */}
@@ -441,17 +517,19 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
                 <Search className="h-4.5 w-4.5" aria-hidden="true" />
               </span>
               <p className="text-sm font-medium text-[var(--text-primary)]">
-                Nenhum resultado para “{query}”
+                {isEn ? `No results for “${query}”` : `Nenhum resultado para “${query}”`}
               </p>
               <p className="text-xs text-[var(--text-muted)]">
-                Tente buscar por uma página, mês, lançamento ou ação.
+                {isEn
+                  ? 'Try searching for a page, month, transaction, or action.'
+                  : 'Tente buscar por uma página, mês, lançamento ou ação.'}
               </p>
             </div>
           ) : (
             grouped.map((group) => (
               <div key={group.kind} className="space-y-0.5">
                 <p className="px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {SEARCH_GROUP_LABELS[group.kind]}
+                  {isEn ? SEARCH_GROUP_LABELS_EN[group.kind] : SEARCH_GROUP_LABELS[group.kind]}
                 </p>
                 {group.items.map(({ entry, flatIndex }) => {
                   const Icon = iconFor(entry);
@@ -515,15 +593,17 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
         <div className="hidden items-center gap-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-4 py-2 text-[11px] text-[var(--text-muted)] sm:flex">
           <span className="flex items-center gap-1">
             <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd> navegar
+            <Kbd>↓</Kbd> {isEn ? 'navigate' : 'navegar'}
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd> abrir
+            <Kbd>↵</Kbd> {isEn ? 'open' : 'abrir'}
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>⌘J</Kbd> captura rápida
+            <Kbd>⌘J</Kbd> {isEn ? 'quick add' : 'captura rápida'}
           </span>
-          <span className="ml-auto tabular-nums">{results.length} resultados</span>
+          <span className="ml-auto tabular-nums">
+            {results.length} {isEn ? 'results' : 'resultados'}
+          </span>
         </div>
       </div>
     </div>

@@ -22,6 +22,10 @@ export interface OAuthTransactionPayload {
   /** 'login' (padrão) ou 'integration' (OAuth incremental para integration_connections). */
   purpose?: 'login' | 'integration';
   integrationId?: IntegrationId;
+  /** Lista de integrações quando o fluxo OAuth renova/conecta múltiplas em lote (ex.: Google Workspace). */
+  integrationIds?: IntegrationId[];
+  /** Escopos internos solicitados por integração no fluxo em lote. */
+  requestedScopesByIntegration?: Record<string, string[]>;
   userId?: string;
 }
 

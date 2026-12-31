@@ -143,7 +143,13 @@ export function WeeklyTasksSection({
               onClick={() => setIsCatsOpen((prev) => !prev)}
               icon={<Palette className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              {isCatsOpen ? 'Ocultar categorias' : 'Categorias'}
+              {isCatsOpen
+                ? isEn
+                  ? 'Hide categories'
+                  : 'Ocultar categorias'
+                : isEn
+                  ? 'Categories'
+                  : 'Categorias'}
             </Button>
             <Button
               variant="outline"
@@ -151,10 +157,16 @@ export function WeeklyTasksSection({
               className="w-full sm:w-auto"
               onClick={onRolloverUncompleted}
               disabled={tasks.length === 0}
-              title="Avança a semana mantendo apenas as tarefas não concluídas"
+              title={
+                isEn
+                  ? 'Move to next week keeping only uncompleted tasks'
+                  : 'Avança a semana mantendo apenas as tarefas não concluídas'
+              }
               icon={<ArrowRightToLine className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />}
             >
-              Mover {uncompletedCount} para próxima semana
+              {isEn
+                ? `Move ${uncompletedCount} to next week`
+                : `Mover ${uncompletedCount} para próxima semana`}
             </Button>
             <Button
               variant={isFormOpen ? 'outline' : 'primary'}
@@ -169,7 +181,7 @@ export function WeeklyTasksSection({
                 )
               }
             >
-              {isFormOpen ? 'Fechar' : 'Nova tarefa'}
+              {isFormOpen ? (isEn ? 'Close' : 'Fechar') : isEn ? 'New task' : 'Nova tarefa'}
             </Button>
           </>
         }

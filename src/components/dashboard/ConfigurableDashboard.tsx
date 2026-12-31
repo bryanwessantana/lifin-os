@@ -205,6 +205,8 @@ export function ConfigurableDashboard() {
     !allOnboardingDone &&
     (totalMonthTransactions <= 3 || !hasFirstFinanceEntry || !hasWeeklyTemplateOrTasks);
 
+  const isEn = accountProfile.language === 'en';
+
   return (
     <PageContainer>
       <MonthSelector
@@ -213,12 +215,11 @@ export function ConfigurableDashboard() {
           <Button
             variant="secondary"
             size="sm"
+            className="w-full justify-center sm:w-auto"
             onClick={() => setIsDrawerOpen(true)}
             icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
           >
-            <span className="hidden sm:inline">
-              {accountProfile.language === 'en' ? 'Customize' : 'Personalizar'}
-            </span>
+            {isEn ? 'Customize' : 'Personalizar'}
           </Button>
         }
       />
@@ -478,14 +479,18 @@ export function ConfigurableDashboard() {
         <Card>
           <CardHeader
             icon={<ReceiptText />}
-            title="Lançamentos recentes"
-            description="Últimas movimentações registradas no período"
+            title={isEn ? 'Recent transactions' : 'Lançamentos recentes'}
+            description={
+              isEn
+                ? 'Latest financial entries recorded in this period'
+                : 'Últimas movimentações registradas no período'
+            }
             actions={
               <Link
                 href="/finances"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
-                Ver todos
+                {isEn ? 'View all' : 'Ver todos'}
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             }
@@ -495,8 +500,16 @@ export function ConfigurableDashboard() {
               <EmptyState
                 compact
                 icon={<ReceiptText />}
-                title="Nenhum lançamento registrado neste mês"
-                description="Use o botão + Rápido ou acesse Financeiro para adicionar entradas e despesas."
+                title={
+                  isEn
+                    ? 'No transactions recorded this month'
+                    : 'Nenhum lançamento registrado neste mês'
+                }
+                description={
+                  isEn
+                    ? 'Use Quick Add or open Finance to add income and expenses.'
+                    : 'Use o botão + Rápido ou acesse Financeiro para adicionar entradas e despesas.'
+                }
               />
             </CardContent>
           ) : (
@@ -504,11 +517,15 @@ export function ConfigurableDashboard() {
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead>Descrição</TableHead>
-                    <TableHead className="hidden sm:table-cell">Pagamento</TableHead>
-                    <TableHead className="hidden md:table-cell">Data</TableHead>
+                    <TableHead>{isEn ? 'Description' : 'Descrição'}</TableHead>
+                    <TableHead className="hidden sm:table-cell">
+                      {isEn ? 'Payment' : 'Pagamento'}
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      {isEn ? 'Date' : 'Data'}
+                    </TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Valor</TableHead>
+                    <TableHead className="text-right">{isEn ? 'Amount' : 'Valor'}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
