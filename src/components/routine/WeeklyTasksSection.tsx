@@ -9,9 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useLifeOs } from '@/context/LifeOsContext';
-import { calculateWeeklyTasksPercent } from '@/lib/calculations';
 import { cn } from '@/lib/cn';
-import { formatPercent } from '@/lib/format';
 import { RoutineCategoriesManager } from './RoutineCategoriesManager';
 import {
   DAYS_OF_WEEK,
@@ -78,7 +76,6 @@ export function WeeklyTasksSection({
   const [editTarget, setEditTarget] = useState('1');
   const [editPriority, setEditPriority] = useState<TaskPriority>('MEDIA');
 
-  const weeklyPercent = calculateWeeklyTasksPercent(tasks);
   const uncompletedCount = tasks.filter((t) => !t.isCompleted).length;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -121,14 +118,7 @@ export function WeeklyTasksSection({
     <Card>
       <CardHeader
         icon={<ListChecks />}
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {isEn ? 'Weekly Tasks' : 'Tarefas Semanais'}
-            <Badge tone="cyan" className="font-mono">
-              {formatPercent(weeklyPercent)}
-            </Badge>
-          </span>
-        }
+        title={isEn ? 'Weekly Tasks' : 'Tarefas Semanais'}
         description={
           isEn
             ? 'Weekly goals and deliverables with progress tracking.'

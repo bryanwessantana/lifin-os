@@ -9,7 +9,8 @@ export interface WorkspaceCopy {
     focus: string;
     schedule: string;
     milestones: string;
-    plans: string;
+    workouts: string;
+    studies: string;
   };
   performancePanelTitle: string;
   consolidatedGoalsTitle: string;
@@ -23,7 +24,8 @@ const PERSONAL_COPY_PT: WorkspaceCopy = {
     focus: 'Foco Semanal',
     schedule: 'Grade Horária',
     milestones: 'Marcos & Prazos',
-    plans: 'Treinos & Estudos',
+    workouts: 'Treinos',
+    studies: 'Estudos',
   },
   performancePanelTitle: 'Evolução & ritmo rumo às metas',
   consolidatedGoalsTitle: 'Metas Financeiras: Alcançado vs. Faltante / Superado',
@@ -38,7 +40,8 @@ const PERSONAL_COPY_EN: WorkspaceCopy = {
     focus: 'Weekly Focus',
     schedule: 'Schedule Grid',
     milestones: 'Milestones & Deadlines',
-    plans: 'Training & Study',
+    workouts: 'Workouts',
+    studies: 'Studies',
   },
   performancePanelTitle: 'Progress & pace toward goals',
   consolidatedGoalsTitle: 'Financial Goals: Achieved vs. Remaining / Exceeded',
@@ -62,7 +65,8 @@ const BUSINESS_COPY_PT: WorkspaceCopy = {
     focus: 'Prioridades da Equipe',
     schedule: 'Agenda & Reuniões',
     milestones: 'Marcos & Prazos',
-    plans: 'Capacitação & OKRs',
+    workouts: 'Treinos',
+    studies: 'Estudos',
   },
   performancePanelTitle: 'Indicadores da Equipe & Ritmo de OKRs',
   consolidatedGoalsTitle: 'Metas & OKRs Financeiros: Alcançado vs. Alvo',
@@ -86,7 +90,8 @@ const BUSINESS_COPY_EN: WorkspaceCopy = {
     focus: 'Team Priorities',
     schedule: 'Calendar & Meetings',
     milestones: 'Milestones & Deadlines',
-    plans: 'Training & OKRs',
+    workouts: 'Workouts',
+    studies: 'Studies',
   },
   performancePanelTitle: 'Team Metrics & OKR Pace',
   consolidatedGoalsTitle: 'Financial Goals & OKRs: Achieved vs. Target',

@@ -29,6 +29,8 @@ const nextConfig: NextConfig = {
       { source: '/financas/:path*', destination: '/finances/:path*', permanent: true },
       { source: '/financeiro', destination: '/finances', permanent: true },
       { source: '/financeiro/:path*', destination: '/finances/:path*', permanent: true },
+      // Treinos e Estudos eram uma rota só
+      { source: '/routine/plans', destination: '/routine/workouts', permanent: true },
       { source: '/rotina', destination: '/routine', permanent: true },
       { source: '/rotina/:path*', destination: '/routine/:path*', permanent: true },
       { source: '/metas', destination: '/goals', permanent: true },

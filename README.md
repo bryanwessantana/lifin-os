@@ -24,7 +24,7 @@ O LiFin OS unifica **Multi-Workspace (CPF ⇄ CNPJ)**, controle financeiro mensa
 - **Multi-Workspace (CPF ⇄ CNPJ)**: alternância rápida entre workspace pessoal e workspaces empresariais com gestão de equipe/assentos (`Owner`, `Admin`, `Member`), convites por e-mail/link e **Centros de Custo / Projetos** nos lançamentos Business.
 - **Visão Geral (`/home`)**: painel configurável com KPIs do mês, evolução anual, saúde do orçamento, meios de pagamento, alocação por categoria, onboarding guiado e *Command Palette* (`⌘K`).
 - **Finanças & Metas (`/finances` e `/goals`)**: entradas, saídas, contas fixas, formas de pagamento e categorias customizadas, planejamento de meses futuros, reservas com cálculo composto de **CDB / % do CDI + IR regressivo**, importação de planilhas `.xlsx` em Web Worker e importação de extratos bancários **`.ofx` / `.csv`** (`/settings/banks`).
-- **Rotina & Performance (`/routine`, `/routine/schedule`, `/routine/plans`, `/performance`)**: tarefas semanais com histórico por semana, hábitos diários, grade horária semanal com *drag & drop* e redimensionamento, treinos/estudos, metas de performance, **Roadmap Visual** interativo e evolução trimestral (`Q1–Q4`).
+- **Rotina & Performance (`/routine`, `/routine/schedule`, `/routine/milestones`, `/routine/workouts`, `/routine/studies`, `/performance`)**: tarefas semanais com histórico por semana, hábitos diários, grade horária semanal com *drag & drop* e redimensionamento, treinos/estudos, metas de performance, **Roadmap Visual** interativo e evolução trimestral (`Q1–Q4`).
 - **Assistente IA Multimodal (`/assistant`)**: chat em tela cheia com contexto real da conta no Neon, organização em pastas/conversas fixadas, lançamentos mensais por período ("Jan–Abr/2027"), ditado por microfone (Whisper), leitura de comprovantes (em provedores com visão) e propostas estruturadas com **prévia → confirmação → Desfazer**.
 - **PWA (iOS e Android)**: `manifest.webmanifest`, ícones `192×192`, `512×512` (incluindo `maskable`) e `apple-icon.png` (180×180), suporte a `viewport-fit=cover` e *safe areas*.
 
@@ -132,8 +132,9 @@ flowchart LR
 | `/routine` | Foco da semana: tarefas semanais e hábitos diários |
 | `/routine/schedule` | Grade horária semanal (blocos de 30 min com *drag & drop* e redimensionamento) |
 | `/routine/milestones` | Marcos & Prazos: eventos com data real, em ordem cronológica e com filtro por mês/ano e status (pendente, em andamento, concluído, cancelado) |
-| `/routine/plans` | Planos de treino, estudos, metas de performance e Roadmap Visual |
-| `/performance` | Consolidação de metas financeiras, aderência da rotina e evolução trimestral (`Q1–Q4`) |
+| `/routine/workouts` | Planos de treino (`/routine/plans` redireciona para cá) |
+| `/routine/studies` | Planos de estudo |
+| `/performance` | Metas de performance, Roadmap Visual, consolidação de metas financeiras, aderência da rotina e evolução trimestral (`Q1–Q4`) |
 | `/assistant` | Assistente IA em tela cheia (texto, voz, visão condicional, pastas e prévia com Desfazer) |
 | `/settings` | Conta & Perfil (avatar persistido no Neon, idioma `PT-BR`/`EN`, fuso horário e exclusão permanente da conta) |
 | `/settings/appearance` | Tema (`Light`/`Dark`/`System`), densidade global, widgets e categorias personalizadas |
