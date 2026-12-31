@@ -465,9 +465,7 @@ function CommandPaletteDialog({ isVisible }: { isVisible: boolean }) {
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder={
-              isEn ? 'Search or run a command…' : 'Buscar ou executar uma ação…'
-            }
+            placeholder="Buscar ou executar uma ação…"
             className="h-13 w-full border-0 bg-transparent text-base text-[var(--text-primary)] outline-none ring-0 placeholder:text-[var(--text-muted)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none sm:h-12 md:text-sm"
           />
 
