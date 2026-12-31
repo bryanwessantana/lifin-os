@@ -11,6 +11,11 @@ import {
 import { getAuthCallbackPath, getIntegrationGrants } from '@/lib/authProviders';
 import { deriveInitials, isSafeAvatarSrc } from '@/lib/avatar';
 import {
+  buildSettingsPlanCheckoutPath,
+  hasActiveSubscriptionRecord,
+  parsePlanCheckoutIntentFromPath,
+} from '@/lib/planCheckoutIntent';
+import {
   clearOAuthTransactionCookie,
   createSession,
   getSession,
@@ -414,8 +419,31 @@ async function handle(request: NextRequest, rawProvider: string, params: URLSear
     request,
   });
 
+  // 5. Resolve destino pós-login preservando intenção de plano (somente se ainda não tiver assinatura ativa)
+  const resolvedPlanIntent =
+    tx.planIntent ?? parsePlanCheckoutIntentFromPath(tx.next);
+  let targetPath = sanitizeNextPath(tx.next);
+
+  if (resolvedPlanIntent) {
+    const existingSubRows = await db
+      .select({
+        status: subscriptions.status,
+        source: subscriptions.source,
+        providerSubscriptionId: subscriptions.providerSubscriptionId,
+      })
+      .from(subscriptions)
+      .where(eq(subscriptions.userId, userId))
+      .limit(1);
+
+    if (hasActiveSubscriptionRecord(existingSubRows[0])) {
+      targetPath = '/home';
+    } else {
+      targetPath = buildSettingsPlanCheckoutPath(resolvedPlanIntent);
+    }
+  }
+
   const secure = isRequestSecure(request);
-  const destination = new URL(sanitizeNextPath(tx.next), origin);
+  const destination = new URL(targetPath, origin);
   const response = NextResponse.redirect(destination, { status: 303 });
   clearOAuthTransactionCookie(response, secure);
   setSessionCookie(response, token, expiresAt, secure);

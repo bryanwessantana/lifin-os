@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildLoginUrlWithPlanIntent,
+  buildSettingsPlanCheckoutPath,
+  hasActiveSubscriptionRecord,
+  parsePlanCheckoutIntentFromParams,
+  parsePlanCheckoutIntentFromPath,
+} from './planCheckoutIntent';
+import {
   buildStripeCheckoutLineItems,
   extractStripeSubscriptionSync,
   isStripeConfigured,
   mapStripeSubscriptionStatus,
+  resolveConfiguredPlanPriceId,
   validateStripeCheckoutInput,
 } from './server/stripe';
 
@@ -149,5 +157,90 @@ describe('Integração Stripe (stripe.ts)', () => {
     assert.equal(synced.priceBrl, '44.80');
     assert.equal(synced.trialEndsAt?.getTime(), 1799900000 * 1000);
     assert.equal(synced.currentPeriodEnd?.getTime(), 1799900000 * 1000);
+  });
+
+  it('preserva plano e ciclo em /login e /settings/plan?checkout=1 e distingue assinatura ativa de trial inicial', () => {
+    assert.equal(
+      buildLoginUrlWithPlanIntent({ planTier: 'routine', billingCycle: 'monthly' }),
+      '/login?plan=rotina&billing=monthly',
+    );
+    assert.equal(
+      buildLoginUrlWithPlanIntent({ planTier: 'finance', billingCycle: 'annual' }),
+      '/login?plan=financas&billing=annual',
+    );
+    assert.equal(
+      buildLoginUrlWithPlanIntent({ planTier: 'full', billingCycle: 'monthly' }),
+      '/login?plan=completo&billing=monthly',
+    );
+
+    const parsedParams = parsePlanCheckoutIntentFromParams(
+      new URLSearchParams('plan=completo&billing=annual&ai=1'),
+    );
+    assert.deepEqual(parsedParams, {
+      planTier: 'full',
+      billingCycle: 'annual',
+      includeAiAddon: true,
+    });
+
+    const settingsPath = buildSettingsPlanCheckoutPath(parsedParams!);
+    assert.equal(settingsPath, '/settings/plan?plan=completo&billing=annual&ai=1&checkout=1');
+    assert.deepEqual(parsePlanCheckoutIntentFromPath(settingsPath), parsedParams);
+
+    // Aceita slugs PT-BR também no validador de POST /api/stripe/checkout
+    const ptPayload = validateStripeCheckoutInput({
+      planId: 'financas',
+      billingCycle: 'monthly',
+    });
+    assert.equal(ptPayload.ok, true);
+    if (ptPayload.ok) {
+      assert.equal(ptPayload.data.planTier, 'finance');
+    }
+
+    // Compatibilidade com nomes STRIPE_PRICE_* do .env.example
+    assert.equal(
+      resolveConfiguredPlanPriceId('routine', 'monthly', {
+        STRIPE_PRICE_ROUTINE_MONTHLY: 'price_r_m',
+      }),
+      'price_r_m',
+    );
+    assert.equal(
+      resolveConfiguredPlanPriceId('finance', 'annual', {
+        STRIPE_PRICE_FINANCE_ANNUAL: 'price_f_a',
+      }),
+      'price_f_a',
+    );
+    assert.equal(
+      resolveConfiguredPlanPriceId('full', 'monthly', {
+        STRIPE_PRICE_FULL_MONTHLY: 'price_full_m',
+      }),
+      'price_full_m',
+    );
+
+    // Registro inicial padrão de conta nova NÃO bloqueia redirecionamento para Stripe Checkout
+    assert.equal(
+      hasActiveSubscriptionRecord({
+        status: 'trialing',
+        source: 'trial',
+        providerSubscriptionId: null,
+      }),
+      false,
+    );
+    // Assinatura Stripe ativa/trialing real ou Beta ativa redireciona para /home
+    assert.equal(
+      hasActiveSubscriptionRecord({
+        status: 'trialing',
+        source: 'stripe',
+        providerSubscriptionId: 'sub_123',
+      }),
+      true,
+    );
+    assert.equal(
+      hasActiveSubscriptionRecord({
+        status: 'active',
+        source: 'beta_code',
+        providerSubscriptionId: null,
+      }),
+      true,
+    );
   });
 });

@@ -18,7 +18,8 @@ import {
   Ticket,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button, buttonClasses } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader } from '@/components/ui/Card';
@@ -36,6 +37,10 @@ import { useLifeOs } from '@/context/LifeOsContext';
 import { cn } from '@/lib/cn';
 import { isLocalDemoAllowed } from '@/lib/demoMode';
 import { formatBRL, formatDateTimeBR } from '@/lib/format';
+import {
+  parsePlanCheckoutIntentFromParams,
+  type PlanCheckoutIntent,
+} from '@/lib/planCheckoutIntent';
 import { useClientValue } from '@/lib/useClientValue';
 import {
   ALL_FEATURES,
@@ -45,6 +50,7 @@ import {
   FEATURE_PRICES_BRL,
   PLAN_ORDER,
   PLANS,
+  calculateBillingPrice,
   calculateSubscriptionPriceBrl,
   describeSubscription,
   getEntitlements,
@@ -55,10 +61,12 @@ import {
 } from '@/lib/plans';
 
 export default function ConfiguracoesPlanoPage() {
+  const router = useRouter();
   const {
     planSubscription,
     updatePlanSubscription,
     accountProfile,
+    isHydrated,
     isCloudSession,
     reloadFromCloud,
   } = useLifeOs();
@@ -66,12 +74,15 @@ export default function ConfiguracoesPlanoPage() {
   const [pending, setPending] = useState<PlanSubscription | null>(null);
   const [dependencyNotice, setDependencyNotice] = useState<string | null>(null);
 
-  // Resgate de código de convite / Beta (suporta ?code=... na URL) e retorno do Stripe (?checkout=...)
+  // Resgate de código de convite / Beta (suporta ?code=... na URL) e checkout Stripe (?plan=...&billing=...&checkout=1)
   const allowLocalDemo = isLocalDemoAllowed();
   const searchString = useClientValue<string>(() => window.location.search, '');
   const searchParams = new URLSearchParams(searchString);
   const urlCode = (searchParams.get('code') ?? '').trim().toUpperCase();
   const checkoutParam = searchParams.get('checkout');
+  const urlPlanIntent = parsePlanCheckoutIntentFromParams(searchParams);
+  const shouldAutoCheckout = checkoutParam === '1' && Boolean(urlPlanIntent);
+  const autoCheckoutTriggeredRef = useRef<string | null>(null);
   const [draftCode, setDraftCode] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [redeemFeedback, setRedeemFeedback] = useState<{
@@ -92,6 +103,10 @@ export default function ConfiguracoesPlanoPage() {
   );
   const isStripeTrialing =
     planSubscription.source === 'stripe' && planSubscription.status === 'trialing';
+  const hasActiveSubscription =
+    isBetaActive ||
+    planSubscription.status === 'active' ||
+    Boolean(planSubscription.hasStripeSubscription && isStripeTrialing);
   const isPastDue = planSubscription.status === 'past_due';
 
   useEffect(() => {
@@ -100,51 +115,95 @@ export default function ConfiguracoesPlanoPage() {
     }
   }, [checkoutParam, isCloudSession, reloadFromCloud]);
 
-  const handleStartStripeCheckout = async () => {
-    setStripeFeedback(null);
-    setIsStartingCheckout(true);
-    try {
-      const cycle = planSubscription.billingCycle ?? 'monthly';
-      const res = await fetch('/api/stripe/checkout', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: planSubscription.planTier,
-          billingCycle: cycle,
-          includeAiAddon: planSubscription.addOns.aiCopilot,
-          ...(planSubscription.planTier === 'custom'
-            ? { customFeatures: activeCustomFeatures }
-            : {}),
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        url?: string;
-        error?: string;
-        message?: string;
-      } | null;
+  const startStripeCheckout = useCallback(
+    async (intentOverride?: PlanCheckoutIntent) => {
+      const targetTier = intentOverride?.planTier ?? planSubscription.planTier;
+      const targetCycle =
+        intentOverride?.billingCycle ?? planSubscription.billingCycle ?? 'monthly';
+      const targetAi =
+        intentOverride?.includeAiAddon ?? planSubscription.addOns.aiCopilot;
+      const targetFeatures =
+        targetTier === 'custom'
+          ? (intentOverride?.customFeatures ??
+              (planSubscription.planTier === 'custom'
+                ? (planSubscription.customFeatures ?? [])
+                : PLANS[planSubscription.planTier].features))
+          : undefined;
 
-      if (!res.ok || !data?.url) {
-        setStripeFeedback({
-          tone: data?.error === 'stripe_not_configured' ? 'info' : 'error',
-          message:
-            data?.message ??
-            'Não foi possível iniciar o checkout no Stripe agora. Tente novamente.',
+      setStripeFeedback(null);
+      setIsStartingCheckout(true);
+      try {
+        const res = await fetch('/api/stripe/checkout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: targetTier,
+            billingCycle: targetCycle,
+            includeAiAddon: targetAi,
+            ...(targetTier === 'custom' ? { customFeatures: targetFeatures } : {}),
+          }),
         });
-        return;
-      }
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          url?: string;
+          error?: string;
+          message?: string;
+        } | null;
 
-      window.location.assign(data.url);
-    } catch {
-      setStripeFeedback({
-        tone: 'error',
-        message: 'Erro de conexão ao iniciar o checkout Stripe. Tente novamente.',
-      });
-    } finally {
-      setIsStartingCheckout(false);
+        if (!res.ok || !data?.url) {
+          setStripeFeedback({
+            tone: data?.error === 'stripe_not_configured' ? 'info' : 'error',
+            message:
+              data?.message ??
+              'Não foi possível iniciar o checkout no Stripe agora. Tente novamente.',
+          });
+          return;
+        }
+
+        window.location.assign(data.url);
+      } catch {
+        setStripeFeedback({
+          tone: 'error',
+          message: 'Erro de conexão ao iniciar o checkout Stripe. Tente novamente.',
+        });
+      } finally {
+        setIsStartingCheckout(false);
+      }
+    },
+    [planSubscription],
+  );
+
+  // Checkout automático após login vindo de `/` ou `/planos` com `?plan=...&billing=...&checkout=1`
+  useEffect(() => {
+    if (!isHydrated || !isCloudSession || !shouldAutoCheckout || !urlPlanIntent) {
+      return;
     }
-  };
+    if (hasActiveSubscription) {
+      router.replace('/home');
+      return;
+    }
+    const triggerKey = `${urlPlanIntent.planTier}:${urlPlanIntent.billingCycle}:${urlPlanIntent.includeAiAddon ? '1' : '0'}:${(urlPlanIntent.customFeatures ?? []).join(',')}`;
+    if (autoCheckoutTriggeredRef.current === triggerKey) {
+      return;
+    }
+    autoCheckoutTriggeredRef.current = triggerKey;
+
+    const timer = window.setTimeout(() => {
+      void startStripeCheckout(urlPlanIntent);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    isHydrated,
+    isCloudSession,
+    shouldAutoCheckout,
+    urlPlanIntent,
+    hasActiveSubscription,
+    router,
+    startStripeCheckout,
+  ]);
+
+  const handleStartStripeCheckout = () => startStripeCheckout();
 
   const handleOpenStripePortal = async () => {
     setStripeFeedback(null);
@@ -286,6 +345,77 @@ export default function ConfiguracoesPlanoPage() {
 
   return (
     <div className="space-y-[var(--space-stack)] animate-fade-in">
+      {/* Card de checkout direto pós-login (?plan=...&billing=...&checkout=1) */}
+      {shouldAutoCheckout && urlPlanIntent && isCloudSession && !hasActiveSubscription && (
+        <Card className="border-cyan-500/40 bg-cyan-500/[0.04]">
+          <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="cyan">
+                  {isStartingCheckout ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <CreditCard />
+                  )}
+                  14 dias grátis · Stripe Checkout
+                </Badge>
+                <Badge tone="neutral">
+                  {urlPlanIntent.billingCycle === 'annual' ? 'Anual (-20%)' : 'Mensal'}
+                </Badge>
+              </div>
+              <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                {isStartingCheckout
+                  ? `Preparando checkout do plano ${PLANS[urlPlanIntent.planTier].name}…`
+                  : `Plano selecionado: ${PLANS[urlPlanIntent.planTier].name}${urlPlanIntent.includeAiAddon ? ' + IA' : ''}`}
+              </h2>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                {(() => {
+                  const monthly = calculateSubscriptionPriceBrl({
+                    planTier: urlPlanIntent.planTier,
+                    billingCycle: urlPlanIntent.billingCycle,
+                    addOns: { aiCopilot: Boolean(urlPlanIntent.includeAiAddon) },
+                    customFeatures: urlPlanIntent.customFeatures,
+                    simulated: false,
+                  });
+                  const pricing = calculateBillingPrice(monthly, urlPlanIntent.billingCycle);
+                  return urlPlanIntent.billingCycle === 'annual'
+                    ? `${formatBRL(pricing.monthlyEquivalentBrl)}/mês (${formatBRL(pricing.annualTotalBrl)}/ano) após o período gratuito de 14 dias.`
+                    : `${formatBRL(pricing.monthlyEquivalentBrl)}/mês após o período gratuito de 14 dias. Cancele antes sem pagar nada.`;
+                })()}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button
+                variant="primary"
+                size="sm"
+                className="w-full justify-center sm:w-auto"
+                disabled={isStartingCheckout}
+                onClick={() => void startStripeCheckout(urlPlanIntent)}
+                icon={
+                  isStartingCheckout ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                  )
+                }
+              >
+                {isStartingCheckout ? 'Redirecionando…' : 'Continuar para o Stripe'}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-center sm:w-auto"
+                disabled={isStartingCheckout}
+                onClick={() => router.replace('/settings/plan')}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Resumo em destaque do Plano Atual */}
       <Card className="border-[#111827]/20 dark:border-cyan-500/35">
         <CardContent className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
